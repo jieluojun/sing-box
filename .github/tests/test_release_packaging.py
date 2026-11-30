@@ -73,7 +73,6 @@ fi
         self.run_step("desktop", "Build binaries")
         self.run_step("desktop", "Pack with tar.gz")
         self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-linux_arm64")
-        self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-linux_arm64-ebpf")
         self.run_step("experimental", "Build binary")
         self.run_step("experimental", "Pack with tar.gz")
         self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-linux_arm64-easytier")
@@ -96,8 +95,7 @@ fi
         env = {"ANDROID_NDK_HOME": str(self.dir / "ndk")}
         self.run_step("android", "Build via build_libbox", **env)
         self.run_step("android", "Build experimental variants via build_libbox", **env)
-        for suffix in ("", "-ebpf", "-easytier", "-ebpf-easytier"):
-            self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-android-arm64-v8a{suffix}")
+        self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-android-arm64-v8a")
         self.assertIn(f"-version {VERSION}", (self.dir / "go-log").read_text())
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell not installed")

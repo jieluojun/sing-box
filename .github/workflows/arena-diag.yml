@@ -1,4 +1,5 @@
 name: arena diag build
+
 on:
   pull_request:
     branches:
@@ -9,25 +10,38 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    name: diag build
+  diag:
+    name: diag
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.4'
           cache: false
-      - name: Show versions
+
+      - name: Build (full log in summary)
         run: |
-          go version
-          git log --oneline -3
-      - name: Build
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./cmd/sing-box 2>&1 | head -80
-      - name: Vet-ish check
-        continue-on-error: true
-        run: |
-          go list -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./... 2>&1 | tail -30
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
+          echo "tags=$tags"
+          set +e
+          go build -tags "$tags" ./cmd/sing-box > /tmp/build.log 2>&1
+          status=$?
+          echo "exit=$status"
+          {
+            echo "### go build exit=$status"
+            echo '```'
+            head -c 60000 /tmp/build.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          head -60 /tmp/build.log
+          exit 0
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: /tmp/build.log
+          if-no-files-found: ignore
