@@ -107,11 +107,11 @@ func (c *CacheFile) restorePendingLocked(writing *pendingWrites) {
 		c.pending.count++
 		c.pending.size += len(key.QuestionName) + len(entry.value)
 	}
-	for key := range writing.rdrc {
+	for key, expiresAt := range writing.rdrc {
 		if _, loaded := c.pending.rdrc[key]; loaded {
 			continue
 		}
-		c.pending.rdrc[key] = struct{}{}
+		c.pending.rdrc[key] = expiresAt
 		c.pending.count++
 		c.pending.size += len(key.QuestionName)
 	}

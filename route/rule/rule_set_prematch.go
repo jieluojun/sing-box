@@ -45,7 +45,6 @@ func buildPreMatchPlan(rules []adapter.HeadlessRule) adapter.RuleSetPreMatchPlan
 			metadata := adapter.InboundContext{
 				Destination: M.Socksaddr{Fqdn: domain},
 				Domain:      domain,
-				Domain:   domain,
 			}
 			for _, rule := range domainRules {
 				if matchAnyItem(rule.destinationAddressItems, &metadata) {

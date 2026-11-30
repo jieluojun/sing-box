@@ -178,7 +178,11 @@ func (s *abstractRuleSet) loadBytes(content []byte, ruleset adapter.RuleSet) err
 	default:
 		return E.New("unknown rule-set format: ", s.format)
 	}
-	plainRuleSet, err := mmapRuleSet(s.ctx, s.logger, s.tag, ruleSet).Upgrade()
+	mappedRuleSet, err := mmapRuleSet(s.ctx, s.logger, s.tag, ruleSet)
+	if err != nil {
+		return err
+	}
+	plainRuleSet, err := mappedRuleSet.Upgrade()
 	if err != nil {
 		return err
 	}

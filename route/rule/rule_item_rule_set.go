@@ -169,8 +169,51 @@ func (c *ruleSetContent) Match(metadata *adapter.InboundContext) bool {
 	return matched
 }
 
+func (c *ruleSetContent) RuleCount() uint64 {
+	var count uint64
+	for _, rule := range c.rules {
+		count += rule.RuleCount()
+	}
+	return count
+}
+
 func (c *ruleSetContent) String() string {
 	return strings.Join(F.MapToString(c.rules), " ")
+}
+
+func mergeableRuleIn(rules []adapter.HeadlessRule) *DefaultHeadlessRule {
+	if len(rules) != 1 {
+		return nil
+	}
+	rule, isDefault := rules[0].(*DefaultHeadlessRule)
+	if !isDefault || rule.invert || rule.ruleSetItem != nil {
+		return nil
+	}
+	return rule
+}
+
+func matchAnyHeadlessRule(rules []adapter.HeadlessRule, metadata *adapter.InboundContext) bool {
+	var (
+		matched        bool
+		deferredGroups uint8
+	)
+	snapshot := snapshotRuleMatch(metadata)
+	for _, rule := range rules {
+		metadata.ResetRuleMatchCache()
+		if rule.Match(metadata) {
+			if metadata.DeferredIPCIDRMatchGroups == 0 {
+				snapshot.restore(metadata)
+				return true
+			}
+			matched = true
+			deferredGroups |= metadata.DeferredIPCIDRMatchGroups
+		}
+	}
+	snapshot.restore(metadata)
+	if matched {
+		metadata.DeferredIPCIDRMatchGroups |= deferredGroups
+	}
+	return matched
 }
 
 func (r *RuleSetItem) ContainsDestinationIPCIDRRule() bool {

@@ -39,7 +39,6 @@ func TestDNSRulesIgnoreConnectionDomain(t *testing.T) {
 				router.rules = raceTestRules(t, []option.DNSRule{rawRule})
 				parent := adapter.InboundContext{
 					Destination: M.ParseSocksaddr("original.example:443"),
-					Domain:   "sni.example",
 					Domain:      "reverse.example",
 				}
 				ctx := adapter.WithContext(context.Background(), &parent)

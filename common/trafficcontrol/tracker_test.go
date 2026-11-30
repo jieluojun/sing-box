@@ -48,8 +48,7 @@ func TestTrackerMetadataConnectionDomain(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			metadata := TrackerMetadata{Metadata: adapter.InboundContext{
 				Destination: testCase.destination,
-				Domain:      testCase.domain,
-				Domain:   testCase.sniffHost,
+				Domain:      testCase.sniffHost,
 			}}
 			require.Equal(t, testCase.expected, metadata.ConnectionDomain())
 		})
