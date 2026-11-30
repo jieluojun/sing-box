@@ -25,12 +25,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/debug"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
+	"github.com/sagernet/sing/common/ntp"
 	aTLS "github.com/sagernet/sing/common/tls"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
@@ -42,9 +45,13 @@ import (
 var _ ConfigCompat = (*RealityClientConfig)(nil)
 
 type RealityClientConfig struct {
-	uClient   *UTLSClientConfig
-	publicKey []byte
-	shortID   [8]byte
+	ctx        context.Context
+	uClient    *UTLSClientConfig
+	publicKey  []byte
+	shortID    [8]byte
+	keyShare   string
+	mldsa65Pub *mldsa65.PublicKey
+	clientVer  [3]byte
 }
 
 func NewRealityClient(ctx context.Context, logger logger.ContextLogger, serverAddress string, options option.OutboundTLSOptions) (Config, error) {
@@ -59,7 +66,7 @@ func newRealityClient(ctx context.Context, logger logger.ContextLogger, serverAd
 		return nil, E.New("spoof is unsupported in reality")
 	}
 
-	uClient, err := newUTLSClient(ctx, logger, serverAddress, options, allowEmptyServerName, nil, false)
+	uClient, err := newUTLSClient(ctx, logger, serverAddress, options, allowEmptyServerName)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +92,54 @@ func newRealityClient(ctx context.Context, logger logger.ContextLogger, serverAd
 		return nil, E.New("unknown reality key_share: ", options.Reality.KeyShare, " (expected \"hybrid\" or \"classical\")")
 	}
 
-	var config Config = &RealityClientConfig{uClient.(*UTLSClientConfig), publicKey, shortID}
+	var mldsa65Pub *mldsa65.PublicKey
+	if options.Reality.MLDSA65Verify != "" {
+		keyStr := strings.TrimSpace(options.Reality.MLDSA65Verify)
+		unpadded := strings.TrimRight(keyStr, "=")
+		rawKey, err := base64.RawURLEncoding.DecodeString(unpadded)
+		if err != nil {
+			rawKey, err = base64.RawStdEncoding.DecodeString(unpadded)
+			if err != nil {
+				rawKey, err = hex.DecodeString(keyStr)
+				if err != nil {
+					return nil, E.Cause(err, "decode mldsa65 verify key")
+				}
+			}
+		}
+		if len(rawKey) != mldsa65.PublicKeySize {
+			return nil, E.New("invalid mldsa65_verify: expected ", mldsa65.PublicKeySize, " bytes, got ", len(rawKey))
+		}
+		mldsa65Pub = new(mldsa65.PublicKey)
+		err = mldsa65Pub.UnmarshalBinary(rawKey)
+		if err != nil {
+			return nil, E.Cause(err, "parse mldsa65 verify key")
+		}
+	}
+
+	clientVer := [3]byte{26, 3, 27}
+	if options.Reality.Version != "" {
+		parts := strings.Split(options.Reality.Version, ".")
+		if len(parts) != 3 {
+			return nil, E.New("invalid reality version: expected X.Y.Z, got ", options.Reality.Version)
+		}
+		for i, part := range parts {
+			v, err := strconv.ParseUint(part, 10, 8)
+			if err != nil {
+				return nil, E.Cause(err, "parse reality version[", i, "]")
+			}
+			clientVer[i] = byte(v)
+		}
+	}
+
+	var config Config = &RealityClientConfig{
+		ctx:        ctx,
+		uClient:    uClient.(*UTLSClientConfig),
+		publicKey:  publicKey,
+		shortID:    shortID,
+		keyShare:   options.Reality.KeyShare,
+		mldsa65Pub: mldsa65Pub,
+		clientVer:  clientVer,
+	}
 	if options.KernelRx || options.KernelTx {
 		if !C.IsLinux {
 			return nil, E.New("kTLS is only supported on Linux")
@@ -133,71 +187,9 @@ func (e *RealityClientConfig) Client(conn net.Conn) (Conn, error) {
 }
 
 func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn) (aTLS.Conn, error) {
-	uConfig := e.uClient.config.Clone()
-	var nowTime time.Time
-	if uConfig.Time != nil {
-		nowTime = uConfig.Time()
-	} else {
-		nowTime = time.Now()
-	}
-	verifier := &realityVerifier{
-		serverName:  e.uClient.ServerName(),
-		rootCAs:     uConfig.RootCAs,
-		currentTime: nowTime,
-	}
-	uConfig.InsecureSkipVerify = true
-	uConfig.SessionTicketsDisabled = true
-	uConfig.VerifyPeerCertificate = verifier.VerifyPeerCertificate
-	uConn := utls.UClient(conn, uConfig, e.uClient.id)
-	verifier.UConn = uConn
-	err := uConn.BuildHandshakeState()
+	uConn, verifier, err := e.prepareClientHello(conn)
 	if err != nil {
 		return nil, err
-	}
-
-	hello := uConn.HandshakeState.Hello
-	hello.SessionId = make([]byte, 32)
-	copy(hello.Raw[39:], hello.SessionId)
-
-	hello.SessionId[0] = 1
-	hello.SessionId[1] = 8
-	hello.SessionId[2] = 2
-	binary.BigEndian.PutUint32(hello.SessionId[4:], uint32(nowTime.Unix()))
-	copy(hello.SessionId[8:], e.shortID[:])
-	if debug.Enabled {
-		fmt.Printf("REALITY hello.sessionId[:16]: %v\n", hello.SessionId[:16])
-	}
-	publicKey, err := ecdh.X25519().NewPublicKey(e.publicKey)
-	if err != nil {
-		return nil, err
-	}
-	keyShareKeys := uConn.HandshakeState.State13.KeyShareKeys
-	if keyShareKeys == nil {
-		return nil, E.New("nil KeyShareKeys")
-	}
-	ecdheKey := keyShareKeys.Ecdhe
-	if ecdheKey == nil {
-		return nil, E.New("nil ecdheKey")
-	}
-	authKey, err := ecdheKey.ECDH(publicKey)
-	if err != nil {
-		return nil, err
-	}
-	if authKey == nil {
-		return nil, E.New("nil auth_key")
-	}
-	verifier.authKey = authKey
-	_, err = hkdf.New(sha256.New, authKey, hello.Random[:20], []byte("REALITY")).Read(authKey)
-	if err != nil {
-		return nil, err
-	}
-	aesBlock, _ := aes.NewCipher(authKey)
-	aesGcmCipher, _ := cipher.NewGCM(aesBlock)
-	aesGcmCipher.Seal(hello.SessionId[:0], hello.Random[20:], hello.SessionId[:16], hello.Raw)
-	copy(hello.Raw[39:], hello.SessionId)
-	if debug.Enabled {
-		fmt.Printf("REALITY hello.sessionId: %v\n", hello.SessionId)
-		fmt.Printf("REALITY uConn.AuthKey: %v\n", authKey)
 	}
 
 	err = uConn.HandshakeContext(ctx)
@@ -210,7 +202,7 @@ func (e *RealityClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	}
 
 	if !verifier.verified {
-		realityClientFallback(ctx, uConn, e.uClient.ServerName(), e.uClient.id)
+		go realityClientFallback(e.ctx, uConn, e.uClient.ServerName(), e.uClient.id)
 		return nil, E.New("reality verification failed")
 	}
 
@@ -358,6 +350,10 @@ func realityClientFallback(ctx context.Context, uConn net.Conn, serverName strin
 			DialTLSContext: func(ctx context.Context, network, addr string, config *tls.Config) (net.Conn, error) {
 				return uConn, nil
 			},
+			TLSClientConfig: &tls.Config{
+				Time:    ntp.TimeFuncFromContext(ctx),
+				RootCAs: adapter.RootPoolFromContext(ctx),
+			},
 		},
 	}
 	serverAddress := M.ParseSocksaddrHostPort(serverName, 0)
@@ -365,7 +361,7 @@ func realityClientFallback(ctx context.Context, uConn net.Conn, serverName strin
 	if serverAddress.IsIPv6() {
 		host = "[" + host + "]"
 	}
-	request, err := http.NewRequestWithContext(ctx, "GET", "https://"+host, nil)
+	request, err := http.NewRequest("GET", "https://"+host, nil)
 	if err != nil {
 		return
 	}
@@ -381,19 +377,22 @@ func realityClientFallback(ctx context.Context, uConn net.Conn, serverName strin
 
 func (e *RealityClientConfig) Clone() Config {
 	return &RealityClientConfig{
-		e.uClient.Clone().(*UTLSClientConfig),
-		e.publicKey,
-		e.shortID,
+		ctx:        e.ctx,
+		uClient:    e.uClient.Clone().(*UTLSClientConfig),
+		publicKey:  e.publicKey,
+		shortID:    e.shortID,
+		keyShare:   e.keyShare,
+		mldsa65Pub: e.mldsa65Pub,
+		clientVer:  e.clientVer,
 	}
 }
 
 type realityVerifier struct {
 	*utls.UConn
-	serverName  string
-	rootCAs     *x509.CertPool
-	currentTime time.Time
-	authKey     []byte
-	verified    bool
+	serverName string
+	authKey    []byte
+	mldsa65Pub *mldsa65.PublicKey
+	verified   bool
 }
 
 func (c *realityVerifier) VerifyPeerCertificate(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
@@ -418,8 +417,6 @@ func (c *realityVerifier) VerifyPeerCertificate(rawCerts [][]byte, verifiedChain
 		certs[i] = cert
 	}
 	opts := x509.VerifyOptions{
-		Roots:         c.rootCAs,
-		CurrentTime:   c.currentTime,
 		DNSName:       c.serverName,
 		Intermediates: x509.NewCertPool(),
 	}

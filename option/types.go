@@ -251,11 +251,11 @@ func (s DomainMatchStrategy) String() string {
 		return ""
 	case C.DomainMatchStrategyPreferFQDN:
 		return "prefer_fqdn"
-	case C.DomainMatchStrategyPreferSniffHost:
+	case C.DomainMatchStrategyPreferDomain:
 		return "prefer_sniffhost"
 	case C.DomainMatchStrategyFQDNOnly:
 		return "fqdn_only"
-	case C.DomainMatchStrategySniffHostOnly:
+	case C.DomainMatchStrategyDomainOnly:
 		return "sniffhost_only"
 	default:
 		panic(E.New("unknown domain match strategy: ", s))
@@ -270,11 +270,11 @@ func (s DomainMatchStrategy) MarshalJSON() ([]byte, error) {
 		// value = "as_is"
 	case C.DomainMatchStrategyPreferFQDN:
 		value = "prefer_fqdn"
-	case C.DomainMatchStrategyPreferSniffHost:
+	case C.DomainMatchStrategyPreferDomain:
 		value = "prefer_sniffhost"
 	case C.DomainMatchStrategyFQDNOnly:
 		value = "fqdn_only"
-	case C.DomainMatchStrategySniffHostOnly:
+	case C.DomainMatchStrategyDomainOnly:
 		value = "sniffhost_only"
 	default:
 		return nil, E.New("unknown domain match strategy: ", s)
@@ -294,11 +294,11 @@ func (s *DomainMatchStrategy) UnmarshalJSON(bytes []byte) error {
 	case "prefer_fqdn":
 		*s = DomainMatchStrategy(C.DomainMatchStrategyPreferFQDN)
 	case "prefer_sniffhost":
-		*s = DomainMatchStrategy(C.DomainMatchStrategyPreferSniffHost)
+		*s = DomainMatchStrategy(C.DomainMatchStrategyPreferDomain)
 	case "fqdn_only":
 		*s = DomainMatchStrategy(C.DomainMatchStrategyFQDNOnly)
 	case "sniffhost_only":
-		*s = DomainMatchStrategy(C.DomainMatchStrategySniffHostOnly)
+		*s = DomainMatchStrategy(C.DomainMatchStrategyDomainOnly)
 	default:
 		return E.New("unknown domain match strategy: ", value)
 	}

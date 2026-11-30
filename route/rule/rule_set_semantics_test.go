@@ -1352,15 +1352,21 @@ func headlessLogicalRule(mode string, invert bool, rules ...adapter.HeadlessRule
 }
 
 func newLocalRuleSetForTest(tag string, rules ...adapter.HeadlessRule) *LocalRuleSet {
-	ruleSet := &LocalRuleSet{tag: tag}
-	ruleSet.content.Store(&ruleSetContent{rules: rules})
-	return ruleSet
+	return &LocalRuleSet{
+		abstractRuleSet: abstractRuleSet{
+			tag:   tag,
+			rules: rules,
+		},
+	}
 }
 
 func newRemoteRuleSetForTest(tag string, rules ...adapter.HeadlessRule) *RemoteRuleSet {
-	ruleSet := &RemoteRuleSet{tag: tag}
-	ruleSet.content.Store(&ruleSetContent{rules: rules})
-	return ruleSet
+	return &RemoteRuleSet{
+		abstractRuleSet: abstractRuleSet{
+			tag:   tag,
+			rules: rules,
+		},
+	}
 }
 
 func mustAdGuardRule(t *testing.T, content string) adapter.HeadlessRule {
@@ -1510,6 +1516,6 @@ func addDestinationPortRangeItem(t *testing.T, rule *abstractDefaultRule, ranges
 
 func parsePrefixables(cidrs []string) []*badoption.Prefixable {
 	return common.Map(cidrs, func(it string) *badoption.Prefixable {
-		return new(badoption.Prefixable(netip.MustParsePrefix(it)))
+		return common.Ptr(badoption.Prefixable(netip.MustParsePrefix(it)))
 	})
 }

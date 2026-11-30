@@ -144,7 +144,7 @@ func TestPreRouteBypass(t *testing.T) {
 		require.NoError(t, err)
 		require.Same(t, next, selected)
 		require.False(t, metadata.PreRouteBypassMatched)
-		require.Equal(t, "www.google.example", metadata.SniffHost, "domain rules need the sniffed host")
+		require.Equal(t, "www.google.example", metadata.Domain, "domain rules need the sniffed host")
 		require.Equal(t, C.ProtocolHTTP, metadata.Protocol)
 		require.NoError(t, metadata.SniffError)
 		require.Less(t, time.Since(start), C.ReadPayloadTimeout, "no second read of the connection")

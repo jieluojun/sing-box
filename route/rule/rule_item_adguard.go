@@ -38,8 +38,8 @@ func (r *AdGuardDomainItem) Match(metadata *adapter.InboundContext) bool {
 	case C.DomainMatchStrategyPreferFQDN:
 		if metadata.Destination.IsDomain() {
 			domainHost = metadata.Destination.Fqdn
-		} else if metadata.SniffHost != "" {
-			domainHost = metadata.SniffHost
+		} else if metadata.Domain != "" {
+			domainHost = metadata.Domain
 		} else {
 			domainHost = metadata.Domain
 		}
@@ -47,13 +47,13 @@ func (r *AdGuardDomainItem) Match(metadata *adapter.InboundContext) bool {
 		if metadata.Destination.IsDomain() {
 			domainHost = metadata.Destination.Fqdn
 		}
-	case C.DomainMatchStrategySniffHostOnly:
-		if metadata.SniffHost != "" {
-			domainHost = metadata.SniffHost
+	case C.DomainMatchStrategyDomainOnly:
+		if metadata.Domain != "" {
+			domainHost = metadata.Domain
 		}
 	default:
-		if metadata.SniffHost != "" {
-			domainHost = metadata.SniffHost
+		if metadata.Domain != "" {
+			domainHost = metadata.Domain
 		} else if metadata.Destination.IsDomain() {
 			domainHost = metadata.Destination.Fqdn
 		} else {

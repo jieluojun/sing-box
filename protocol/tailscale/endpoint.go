@@ -87,7 +87,6 @@ type Endpoint struct {
 	network           adapter.NetworkManager
 	platformInterface adapter.PlatformInterface
 	detour            string
-	binding           systemBinding
 	server            *tsnet.Server
 	stack             *tun.Go
 	returnAccess      sync.Mutex
@@ -117,7 +116,6 @@ type Endpoint struct {
 	onDemand          bool
 	suspendAccess     sync.Mutex
 	idleRequested     atomic.Bool
-	suspendPending    atomic.Bool
 	resumeDone        chan struct{}
 	resumePending     atomic.Bool
 	suspended         atomic.Bool
@@ -261,11 +259,11 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	return tailscaleEndpoint, nil
 }
 
-func (t *Endpoint) References() ([]string, []string) {
+func (t *Endpoint) References() []string {
 	if t.detour == "" {
-		return nil, nil
+		return nil
 	}
-	return []string{t.detour}, nil
+	return []string{t.detour}
 }
 
 func (t *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
@@ -296,7 +294,6 @@ func (t *Endpoint) start(scope *adapter.Scope) error {
 	if err != nil {
 		return err
 	}
-	t.binding = binding
 	t.server.ControlFunc = binding.control
 	t.server.ListenPacketFunc = binding.listenPacket
 	t.server.DefaultRouteFunc = binding.defaultRoute
@@ -353,11 +350,6 @@ func (t *Endpoint) postStart(scope *adapter.Scope) error {
 		return err
 	}
 	scope.Add(t.server.Close)
-	unwatch := t.binding.watch(t.server.Sys().NetMon.Get())
-	scope.Add(func() error {
-		unwatch()
-		return nil
-	})
 	localBackend := t.server.ExportLocalBackend()
 	t.localBackend.Store(localBackend)
 	scope.Add(func() error {
@@ -639,14 +631,10 @@ func (t *Endpoint) OnDemand() bool {
 }
 
 func (t *Endpoint) SetKeepIdleConnections(keep bool) {
-	wasIdleRequested := t.idleRequested.Swap(!keep)
+	t.idleRequested.Store(!keep)
 	if !keep {
 		t.suspendAccess.Lock()
-		if t.resumeDone == nil {
-			t.suspendLocked()
-		} else if !wasIdleRequested {
-			t.suspendPending.Store(true)
-		}
+		t.suspendLocked()
 		t.suspendAccess.Unlock()
 		return
 	}
@@ -667,11 +655,11 @@ func (t *Endpoint) requestResume() {
 }
 
 func (t *Endpoint) suspendIfRequested() {
-	if !t.suspendPending.Load() {
+	if !t.idleRequested.Load() {
 		return
 	}
 	t.suspendAccess.Lock()
-	if t.suspendPending.Load() && t.idleRequested.Load() {
+	if t.idleRequested.Load() {
 		t.suspendLocked()
 	}
 	t.suspendAccess.Unlock()
@@ -683,10 +671,8 @@ func (t *Endpoint) suspendLocked() {
 	}
 	localBackend := t.localBackend.Load()
 	if localBackend == nil || localBackend.State() != ipn.Running {
-		t.suspendPending.Store(true)
 		return
 	}
-	t.suspendPending.Store(false)
 	_, err := localBackend.EditPrefs(&ipn.MaskedPrefs{
 		Prefs:          ipn.Prefs{WantRunning: false},
 		WantRunningSet: true,
@@ -699,6 +685,7 @@ func (t *Endpoint) suspendLocked() {
 }
 
 func (t *Endpoint) resume(ctx context.Context) error {
+	t.idleRequested.Store(false)
 	if !t.suspended.Load() {
 		return nil
 	}
@@ -755,7 +742,7 @@ func (t *Endpoint) awaitRunning(localBackend *ipnlocal.LocalBackend, resumeDone 
 	t.resumeDone = nil
 	if running {
 		t.suspended.Store(false)
-		if t.suspendPending.Load() && t.idleRequested.Load() {
+		if t.idleRequested.Load() {
 			t.suspendLocked()
 		}
 	} else {
@@ -1093,7 +1080,7 @@ func (t *peerDNSQueryHandler) HandlePeerDNSQuery(ctx context.Context, query []by
 		}
 		return nil, err
 	}
-	compressedResponse := response.Copy()
+	compressedResponse := *response
 	compressedResponse.Compress = true
 	return compressedResponse.Pack()
 }

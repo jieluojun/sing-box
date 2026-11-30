@@ -176,12 +176,16 @@ func (s *Selector) AttachConnection(closer io.Closer) func() {
 	return s.interruptGroup.Add(closer, true)
 }
 
-func (s *Selector) References() ([]string, []string) {
+func (s *Selector) References() []string {
 	selected := s.selected.Load()
 	if selected == nil {
-		return s.tags[:1], nil
+		tags := s.All()
+		if len(tags) == 0 {
+			return nil
+		}
+		return tags[:1]
 	}
-	return []string{selected.Tag()}, nil
+	return []string{selected.Tag()}
 }
 
 func (s *Selector) SelectPreMatchOutbound(metadata *adapter.InboundContext, selectOutbound func(adapter.Outbound) (adapter.Outbound, adapter.PreMatchAction)) (adapter.Outbound, adapter.PreMatchAction) {

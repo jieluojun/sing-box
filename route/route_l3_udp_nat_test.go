@@ -90,7 +90,7 @@ func TestL3UDPSniffOverrideDestinationNAT(t *testing.T) {
 		},
 	}
 	handler := &testL3RouterNATHandler{
-		router: &testL3SniffHostRouter{
+		router: &testL3DomainRouter{
 			router:    router,
 			sniffHost: "example.com",
 		},
@@ -128,14 +128,14 @@ func TestL3UDPSniffOverrideDestinationNAT(t *testing.T) {
 	require.Equal(t, []byte("reply"), reverseUDP.Payload())
 }
 
-type testL3SniffHostRouter struct {
+type testL3DomainRouter struct {
 	adapter.Router
 	router    *Router
 	sniffHost string
 }
 
-func (r *testL3SniffHostRouter) PreMatch(metadata adapter.InboundContext, firstPacket []byte) adapter.PreMatchResult {
-	metadata.SniffHost = r.sniffHost
+func (r *testL3DomainRouter) PreMatch(metadata adapter.InboundContext, firstPacket []byte) adapter.PreMatchResult {
+	metadata.Domain = r.sniffHost
 	return r.router.PreMatch(metadata, firstPacket)
 }
 

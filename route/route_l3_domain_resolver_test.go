@@ -147,7 +147,7 @@ func TestPreMatchFlowResolvesSniffOverrideDestination(t *testing.T) {
 		Network:     N.NetworkUDP,
 		Source:      M.ParseSocksaddr("192.0.2.1:1234"),
 		Destination: originalDestination,
-		SniffHost:   "example.com",
+		Domain:   "example.com",
 	}
 
 	result := router.PreMatch(metadata, nil)
@@ -176,7 +176,7 @@ func TestPreMatchResolvedFlowKeepsNestedGroupInterruptAndQUICCache(t *testing.T)
 			dnsRouter := &testL3DNSRouter{addresses: []netip.Addr{netip.MustParseAddr("203.0.113.1")}}
 			router.dns = dnsRouter
 			metadata.Protocol = C.ProtocolQUIC
-			metadata.SniffHost = "example.com"
+			metadata.Domain = "example.com"
 			metadata.SniffDestination = originalDestination
 			metadata.Destination = M.ParseSocksaddr("example.com:443")
 			metadata.DestOverride = true

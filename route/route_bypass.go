@@ -30,7 +30,7 @@ func (r *Router) matchPreRouteBypass(
 	// address destination: an address shared by many domains (any CDN) maps
 	// back to whichever domain resolved it last, so a reverse-mapped or
 	// learned domain must never decide before sniffing had its chance.
-	if bypass.NeedDomain && !probe.Destination.IsDomain() && probe.SniffHost == "" {
+	if bypass.NeedDomain && !probe.Destination.IsDomain() && probe.Domain == "" {
 		buffer, newPacketBuffers, err := r.actionSniff(ctx, &probe, &R.RuleActionSniff{}, inputConn, inputPacketConn, nil, nil)
 		if buffer != nil {
 			buffers = append(buffers, buffer)
@@ -62,5 +62,5 @@ func (r *Router) matchPreRouteBypass(
 }
 
 func preRouteBypassHasDomain(metadata *adapter.InboundContext) bool {
-	return metadata.Destination.IsDomain() || metadata.Domain != "" || metadata.SniffHost != ""
+	return metadata.Destination.IsDomain() || metadata.Domain != "" || metadata.Domain != ""
 }

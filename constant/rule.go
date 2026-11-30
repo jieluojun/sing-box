@@ -54,7 +54,7 @@ type DomainMatchStrategy = uint8
 const (
 	DomainMatchStrategyAsIS DomainMatchStrategy = iota
 	DomainMatchStrategyPreferFQDN
-	DomainMatchStrategyPreferSniffHost
+	DomainMatchStrategyPreferDomain
 	DomainMatchStrategyFQDNOnly
-	DomainMatchStrategySniffHostOnly
+	DomainMatchStrategyDomainOnly
 )

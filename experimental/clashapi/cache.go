@@ -74,11 +74,13 @@ func flushSmartGroup(ctx context.Context) func(w http.ResponseWriter, r *http.Re
 
 func flushFakeip(ctx context.Context) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
-		for _, transport := range service.FromContext[adapter.DNSTransportManager](ctx).Transports() {
-			fakeIPTransport, isFakeIP := transport.(adapter.FakeIPTransport)
-			if !isFakeIP {
-				continue
-			}
+		// Reset through the FakeIP store, so that both in-memory and cache file
+		// storages are cleared and allocation restarts from the beginning.
+		var fakeIPTransport adapter.FakeIPTransport
+		if transportManager := service.FromContext[adapter.DNSTransportManager](ctx); transportManager != nil {
+			fakeIPTransport = transportManager.FakeIP()
+		}
+		if fakeIPTransport != nil {
 			err := fakeIPTransport.Store().Reset()
 			if err != nil {
 				render.Status(r, http.StatusInternalServerError)

@@ -67,7 +67,7 @@ type connectionMetadataJSON struct {
 	SourcePort      string     `json:"sourcePort"`
 	DestinationPort string     `json:"destinationPort"`
 	Host            string     `json:"host"`
-	SniffHost       string     `json:"sniffHost"`
+	Domain       string     `json:"sniffHost"`
 	DNSMode         string     `json:"dnsMode"`
 	ProcessPath     string     `json:"processPath"`
 }
@@ -153,7 +153,7 @@ func (c *connectionObject) toJSON() connectionJSON {
 			SourcePort:      strconv.FormatUint(uint64(c.Metadata.Source.Port), 10),
 			DestinationPort: strconv.FormatUint(uint64(c.Metadata.Destination.Port), 10),
 			Host:            domain,
-			SniffHost:       c.Metadata.SniffHost,
+			Domain:       c.Metadata.Domain,
 			DNSMode:         "normal",
 			ProcessPath:     processPath,
 		},

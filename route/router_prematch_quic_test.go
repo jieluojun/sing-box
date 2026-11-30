@@ -32,7 +32,7 @@ func TestPreMatchQUICCacheDomainRule(t *testing.T) {
 			// sniff result entering the pre-match cache and rule pipeline here.
 			sniffAction.PacketSniffers = []sniff.PacketSniffer{func(_ context.Context, metadata *adapter.InboundContext, _ []byte) error {
 				metadata.Protocol = C.ProtocolQUIC
-				metadata.SniffHost = "example.com"
+				metadata.Domain = "example.com"
 				return nil
 			}}
 		}
@@ -134,7 +134,7 @@ func newPreMatchQUICRouter(t *testing.T, lifetime time.Duration) (*Router, adapt
 	metadata := quicCloseMetadata()
 	metadata.Network = N.NetworkUDP
 	metadata.Protocol = ""
-	metadata.SniffHost = ""
+	metadata.Domain = ""
 	metadata.Domain = "reverse.example"
 	return router, metadata
 }

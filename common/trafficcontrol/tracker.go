@@ -40,8 +40,8 @@ type Tracker interface {
 func (t TrackerMetadata) ConnectionDomain() string {
 	if t.Metadata.Destination.Fqdn != "" {
 		return t.Metadata.Destination.Fqdn
-	} else if t.Metadata.SniffHost != "" {
-		return t.Metadata.SniffHost
+	} else if t.Metadata.Domain != "" {
+		return t.Metadata.Domain
 	}
 	return t.Metadata.Domain
 }

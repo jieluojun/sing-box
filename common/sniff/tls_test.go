@@ -43,7 +43,7 @@ func TestSniffTLSClientHello(t *testing.T) {
 	err := sniff.TLSClientHello(context.Background(), &metadata, bytes.NewReader(clientHello))
 	require.NoError(t, err)
 	require.Equal(t, C.ProtocolTLS, metadata.Protocol)
-	require.Equal(t, "example.com", metadata.SniffHost)
+	require.Equal(t, "example.com", metadata.Domain)
 }
 
 func TestSniffTLSClientHelloIncomplete(t *testing.T) {

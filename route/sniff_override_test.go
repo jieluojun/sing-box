@@ -16,7 +16,7 @@ func TestSniffOverrideDestinationKeepsQUICCacheKey(t *testing.T) {
 	router, metadata := newPreMatchQUICRouter(t, quicSniffCacheTTL)
 	router.logger = logger.NOP()
 	metadata.Protocol = "quic"
-	metadata.SniffHost = "example.com"
+	metadata.Domain = "example.com"
 	original := metadata.Destination
 	router.processQUICSniff(context.Background(), &metadata)
 	router.actionSniffOverrideDestination(context.Background(), &metadata, nil, &quicClosePacketConn{}, false)

@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestDNSRulesIgnoreConnectionSniffHost(t *testing.T) {
+func TestDNSRulesIgnoreConnectionDomain(t *testing.T) {
 	for _, lookup := range []bool{false, true} {
 		for _, testCase := range []struct {
 			name string
@@ -39,7 +39,7 @@ func TestDNSRulesIgnoreConnectionSniffHost(t *testing.T) {
 				router.rules = raceTestRules(t, []option.DNSRule{rawRule})
 				parent := adapter.InboundContext{
 					Destination: M.ParseSocksaddr("original.example:443"),
-					SniffHost:   "sni.example",
+					Domain:   "sni.example",
 					Domain:      "reverse.example",
 				}
 				ctx := adapter.WithContext(context.Background(), &parent)
@@ -55,7 +55,7 @@ func TestDNSRulesIgnoreConnectionSniffHost(t *testing.T) {
 				}
 				require.Positive(t, selected.queryCount.Load())
 				require.Zero(t, fallback.queryCount.Load())
-				require.Equal(t, "sni.example", parent.SniffHost)
+				require.Equal(t, "sni.example", parent.Domain)
 				require.Equal(t, "reverse.example", parent.Domain)
 				require.Equal(t, "original.example", parent.Destination.Fqdn)
 			})
@@ -65,7 +65,7 @@ func TestDNSRulesIgnoreConnectionSniffHost(t *testing.T) {
 
 func TestDNSQueryMetadataMatchesHeadlessDomains(t *testing.T) {
 	router := raceTestRouter(t)
-	parent := &adapter.InboundContext{SniffHost: "sni.example"}
+	parent := &adapter.InboundContext{Domain: "sni.example"}
 	message := new(mDNS.Msg)
 	message.SetQuestion("query.example.", mDNS.TypeA)
 	exchange, _, err := router.prepareExchange(adapter.WithContext(context.Background(), parent), message)
@@ -79,5 +79,5 @@ func TestDNSQueryMetadataMatchesHeadlessDomains(t *testing.T) {
 		exchange.metadata.ResetRuleCache()
 		require.True(t, rule.Match(exchange.metadata))
 	}
-	require.Equal(t, "sni.example", parent.SniffHost)
+	require.Equal(t, "sni.example", parent.Domain)
 }

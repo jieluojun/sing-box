@@ -85,7 +85,7 @@ func TestResolveLoadBalanceChainAndTrackerSnapshot(t *testing.T) {
 			require.Equal(t, 1, completions)
 			host, found := router.lookupQUICSniff(metadata.Source, metadata.Destination)
 			require.True(t, found)
-			require.Equal(t, metadata.SniffHost, host)
+			require.Equal(t, metadata.Domain, host)
 		})
 	}
 }

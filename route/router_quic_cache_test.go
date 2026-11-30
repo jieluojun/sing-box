@@ -28,7 +28,7 @@ func TestRouterQUICSniffCacheCloseWithoutParent(t *testing.T) {
 	onClose(nil)
 	host, loaded := router.lookupQUICSniff(metadata.Source, metadata.Destination)
 	require.True(t, loaded)
-	require.Equal(t, metadata.SniffHost, host)
+	require.Equal(t, metadata.Domain, host)
 }
 
 func TestRouterQUICSniffCacheInterrupt(t *testing.T) {
@@ -77,7 +77,7 @@ func TestRouterQUICSniffCacheInterrupt(t *testing.T) {
 			host, loaded := router.lookupQUICSniff(metadata.Source, metadata.Destination)
 			require.Equal(t, !testCase.closedCache, loaded)
 			if loaded {
-				require.Equal(t, metadata.SniffHost, host)
+				require.Equal(t, metadata.Domain, host)
 			}
 		})
 	}
@@ -100,7 +100,7 @@ func TestRouterQUICSniffCacheHandshakeResponseFailure(t *testing.T) {
 		require.Equal(t, 1, group.removals)
 		host, loaded := router.lookupQUICSniff(metadata.Source, metadata.Destination)
 		require.True(t, loaded)
-		require.Equal(t, metadata.SniffHost, host)
+		require.Equal(t, metadata.Domain, host)
 	}))
 	manager := NewConnectionManager(context.Background(), logger.NOP())
 	manager.NewPacketConnection(context.Background(), &quicCloseDialer{remote: remote}, conn, metadata, onClose)
@@ -116,7 +116,7 @@ func quicCloseMetadata() adapter.InboundContext {
 		Protocol:    C.ProtocolQUIC,
 		Source:      M.ParseSocksaddr("127.0.0.1:10000"),
 		Destination: M.ParseSocksaddr("1.1.1.1:443"),
-		SniffHost:   "example.com",
+		Domain:   "example.com",
 	}
 }
 
@@ -222,7 +222,7 @@ func TestRouterQUICSniffCacheRefreshesOnCloseAfterOriginalExpiry(t *testing.T) {
 		Protocol:    C.ProtocolQUIC,
 		Source:      source,
 		Destination: destination,
-		SniffHost:   "example.com",
+		Domain:   "example.com",
 	}, func(error) {
 		closed = true
 	})
@@ -243,7 +243,7 @@ func TestRouterQUICSniffCacheCloseKeepsNewerHost(t *testing.T) {
 		Protocol:    C.ProtocolQUIC,
 		Source:      source,
 		Destination: destination,
-		SniffHost:   "old.example",
+		Domain:   "old.example",
 	}, func(error) {})
 	onClose(nil)
 	host, loaded := router.lookupQUICSniff(source, destination)
@@ -262,7 +262,7 @@ func TestRouterQUICSniffCacheCloseUsesOriginalDestinationAfterOverride(t *testin
 		Destination:       M.ParseSocksaddr("example.com:443"),
 		OriginDestination: originDestination,
 		DestOverride:      true,
-		SniffHost:         "example.com",
+		Domain:         "example.com",
 	}, func(error) {})
 	onClose(nil)
 	host, loaded := router.lookupQUICSniff(source, originDestination)

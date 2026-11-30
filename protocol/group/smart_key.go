@@ -113,8 +113,8 @@ func smartHostOf(m adapter.InboundContext) string {
 	switch {
 	case m.Destination.IsFqdn():
 		return m.Destination.Fqdn
-	case m.SniffHost != "":
-		return m.SniffHost
+	case m.Domain != "":
+		return m.Domain
 	case m.Domain != "":
 		return m.Domain
 	case m.OriginDestination.IsFqdn():

@@ -10,10 +10,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestBuildConnectionProtoUsesSniffHost(t *testing.T) {
+func TestBuildConnectionProtoUsesDomain(t *testing.T) {
 	metadata := &trafficcontrol.TrackerMetadata{
 		Metadata: adapter.InboundContext{
-			SniffHost: "sniff.example.com",
+			Domain: "sniff.example.com",
 		},
 		Upload:   new(atomic.Int64),
 		Download: new(atomic.Int64),

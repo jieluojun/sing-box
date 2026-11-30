@@ -3,7 +3,6 @@ package urltest
 import (
 	"context"
 	"crypto/tls"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -107,16 +106,6 @@ func (s *HistoryStorage) DeleteURLTestHistory(tag string) {
 
 func (s *HistoryStorage) StoreURLTestHistory(tag string, h *adapter.URLTestHistory) {
 	s.delayHistory.Store(tag, h)
-	s.notifyUpdated()
-}
-
-func (s *HistoryStorage) UpdateURLTestHistory(stored map[string]*adapter.URLTestHistory, deleted []string) {
-	for _, tag := range deleted {
-		s.delayHistory.Delete(tag)
-	}
-	for tag, history := range stored {
-		s.delayHistory.Store(tag, history)
-	}
 	s.notifyUpdated()
 }
 

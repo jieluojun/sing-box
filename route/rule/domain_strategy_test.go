@@ -18,10 +18,10 @@ func TestLogicalDomainMatchStrategyInheritance(t *testing.T) {
 		var childStrategy option.DomainMatchStrategy
 		domain := "destination.example"
 		if explicit {
-			childStrategy = option.DomainMatchStrategy(C.DomainMatchStrategySniffHostOnly)
+			childStrategy = option.DomainMatchStrategy(C.DomainMatchStrategyDomainOnly)
 			domain = "sniff.example"
 		}
-		metadata := adapter.InboundContext{Destination: M.ParseSocksaddr("destination.example:443"), SniffHost: "sniff.example"}
+		metadata := adapter.InboundContext{Destination: M.ParseSocksaddr("destination.example:443"), Domain: "sniff.example"}
 		rule, err := NewLogicalRule(context.Background(), logger.NOP(), option.LogicalRule{RawLogicalRule: option.RawLogicalRule{
 			Mode: C.LogicalTypeAnd, DomainMatchStrategy: option.DomainMatchStrategy(C.DomainMatchStrategyFQDNOnly),
 			Rules: []option.Rule{{Type: C.RuleTypeLogical, LogicalOptions: option.LogicalRule{RawLogicalRule: option.RawLogicalRule{

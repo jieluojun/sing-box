@@ -28,7 +28,7 @@ func TestPeekStreamBufferedPayload(t *testing.T) {
 	start := time.Now()
 	err := sniff.PeekStream(context.Background(), &metadata, server, []*buf.Buffer{previous}, buffer, 0, sniff.TLSClientHello, sniff.HTTPHost)
 	require.NoError(t, err)
-	require.Equal(t, "buffered.example", metadata.SniffHost)
+	require.Equal(t, "buffered.example", metadata.Domain)
 	require.True(t, buffer.IsEmpty(), "nothing more was read")
 	require.Less(t, time.Since(start), C.ReadPayloadTimeout)
 }
@@ -46,7 +46,7 @@ func TestPeekStreamBufferedNeedsMoreData(t *testing.T) {
 	var metadata adapter.InboundContext
 	err := sniff.PeekStream(context.Background(), &metadata, server, []*buf.Buffer{previous}, buffer, 0, sniff.HTTPHost)
 	require.NoError(t, err)
-	require.Equal(t, "split.example", metadata.SniffHost)
+	require.Equal(t, "split.example", metadata.Domain)
 	require.Equal(t, ".example\r\n\r\n", string(buffer.Bytes()))
 }
 

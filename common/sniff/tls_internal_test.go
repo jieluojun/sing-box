@@ -40,7 +40,7 @@ func referenceTLSClientHello(reader io.Reader) (string, error) {
 func sniffTLSHost(data []byte) (string, error) {
 	var metadata adapter.InboundContext
 	err := TLSClientHello(context.Background(), &metadata, bytes.NewReader(data))
-	return metadata.SniffHost, err
+	return metadata.Domain, err
 }
 
 func recordInternalClientHello(t testing.TB, config *tls.Config) []byte {

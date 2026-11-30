@@ -20,14 +20,14 @@ func TestBinaryRejectsUnsupportedDomainStrategy(t *testing.T) {
 		},
 	}
 	customRule := defaultRule
-	customRule.DefaultOptions.DomainMatchStrategy = option.DomainMatchStrategy(C.DomainMatchStrategyPreferSniffHost)
+	customRule.DefaultOptions.DomainMatchStrategy = option.DomainMatchStrategy(C.DomainMatchStrategyPreferDomain)
 	for name, rule := range map[string]option.HeadlessRule{
 		"default": customRule,
 		"logical": {
 			Type: C.RuleTypeLogical,
 			LogicalOptions: option.LogicalHeadlessRule{
 				Mode: C.LogicalTypeOr, Rules: []option.HeadlessRule{defaultRule},
-				DomainMatchStrategy: option.DomainMatchStrategy(C.DomainMatchStrategyPreferSniffHost),
+				DomainMatchStrategy: option.DomainMatchStrategy(C.DomainMatchStrategyPreferDomain),
 			},
 		},
 		"nested": {
