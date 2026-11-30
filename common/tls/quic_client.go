@@ -10,10 +10,6 @@ import (
 // 指纹无从套用。与 Xray（QUIC 一律使用 GetTLSConfig）和 mihomo 一致，QUIC 场景下
 // 忽略 fingerprint，退回等价的标准库配置；证书校验、SNI、ALPN、ECH 等其余设置不变。
 
-type stdConfigProvider interface {
-	STDConfig() (*STDConfig, error)
-}
-
 // QUICClientConfig 返回可用于 QUIC 握手的等价标准库客户端配置，不修改传入的 config。
 func QUICClientConfig(config Config) (*STDConfig, error) {
 	switch typedConfig := config.(type) {
@@ -43,10 +39,7 @@ func QUICDialConfig(ctx context.Context, config Config) (*STDConfig, error) {
 }
 
 func stdConfigOf(config Config) (*STDConfig, error) {
-	if provider, isProvider := config.(stdConfigProvider); isProvider {
-		return provider.STDConfig()
-	}
-	stdConfig, err := config.Config()
+	stdConfig, err := config.STDConfig()
 	if err != nil {
 		return nil, E.Cause(err, "convert to standard TLS config for QUIC")
 	}
