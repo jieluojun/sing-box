@@ -212,15 +212,10 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	if udpTimeout == 0 {
 		udpTimeout = C.UDPTimeout
 	}
-	gso := options.System
-	if options.GSO != nil {
-		gso = *options.GSO
-	}
 	ep.deviceOptions = &device.Options{
 		Context:         ctx,
 		Logger:          logger,
 		System:          options.System,
-		GSO:             gso,
 		Handler:         ep,
 		UDPTimeout:      udpTimeout,
 		ICMPTimeout:     C.ICMPTimeout,
@@ -231,9 +226,6 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		Name:            options.Name,
 		NamePrefix:      "easytier",
 		MTU:             mtu,
-		SourceAddress: func(destination netip.Addr) netip.Addr {
-			return ep.snapshot.Load().sourceAddress(destination)
-		},
 		Configuration: device.Configuration{
 			MTU: mtu,
 		},

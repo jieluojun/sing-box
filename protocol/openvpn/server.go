@@ -31,7 +31,7 @@ import (
 )
 
 var (
-	_ adapter.FlowOutboundDomainResolver = (*ServerEndpoint)(nil)
+	_ adapter.FlowOutbound               = (*ServerEndpoint)(nil)
 	_ dialer.PacketDialerWithDestination = (*ServerEndpoint)(nil)
 )
 
@@ -48,9 +48,6 @@ type ServerEndpoint struct {
 	device         device.Device
 	localAddresses []netip.Prefix
 	started        atomic.Bool
-
-	innerDNSQueryOptions adapter.DNSQueryOptions
-	tcpConcurrent        dialer.TCPConcurrentPolicy
 }
 
 type udpEgressPacketConn struct {
@@ -74,10 +71,6 @@ func (c *udpEgressPacketConn) WriteTo(buffer []byte, destination net.Addr) (int,
 }
 
 func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.OpenVPNServerEndpointOptions) (adapter.Endpoint, error) {
-	innerDNSQueryOptions, err := dialer.NewInnerDNSQueryOptions(ctx, options.InnerDomainResolver)
-	if err != nil {
-		return nil, E.Cause(err, "inner domain resolver")
-	}
 	if options.MTU == 0 {
 		options.MTU = ovpntransport.DefaultMTU
 	}
@@ -87,6 +80,8 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 			Adapter: endpoint.NewAdapter(C.TypeOpenVPNServer, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, nil),
 			router:  router,
 			logger:  logger,
+			system:  options.System,
+			network: service.FromContext[adapter.NetworkManager](ctx),
 		},
 		ctx:            ctx,
 		cancelLoop:     cancelLoop,
@@ -94,8 +89,6 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		dnsRouter:      service.FromContext[adapter.DNSRouter](ctx),
 		localAddresses: options.Address,
 	}
-	serverEndpoint.tcpConcurrent = dialer.NewTCPConcurrentPolicy(ctx, nil)
-	serverEndpoint.innerDNSQueryOptions = innerDNSQueryOptions
 	serverOptions, err := buildServerOptions(options)
 	if err != nil {
 		cancelLoop()
@@ -113,16 +106,10 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		udpTimeout = time.Duration(options.UDPTimeout)
 	}
 	packetFrontHeadroom, packetRearHeadroom := serverOptions.DataPacketHeadroom()
-	gso := options.System
-	if options.GSO != nil {
-		gso = *options.GSO
-	}
-
 	serverEndpoint.deviceOptions = &device.Options{
 		Context:             ctx,
 		Logger:              logger,
 		System:              options.System,
-		GSO:                 gso,
 		Handler:             serverEndpoint,
 		UDPTimeout:          udpTimeout,
 		ICMPTimeout:         C.ICMPTimeout,
@@ -230,7 +217,7 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		if err == nil {
 			tuneOpenVPNUDPSocket(packetConn)
 			if egressEnabled {
-				udpConn := s.listener.UDPConn()
+				udpConn := packetConn.(*net.UDPConn)
 				networkManager := service.FromContext[adapter.NetworkManager](s.ctx)
 				egressPool := tun.NewUDPEgressPool(tun.UDPEgressPoolOptions{
 					Logger:           s.logger,
@@ -652,18 +639,16 @@ func (s *ServerEndpoint) readLoop(ctx context.Context) {
 		err = s.device.WriteInboundBuffers(packetBuffers)
 		buf.ReleaseMulti(packetBuffers)
 		if err != nil {
-			s.logger.Error(E.Cause(err, "write packet to device"))
-			return
+			if E.IsCanceled(err) || ctx.Err() != nil {
+				return
+			}
+			s.logger.Debug(E.Cause(err, "write packet to device"))
 		}
 	}
 }
 
 func (s *ServerEndpoint) PreMatchFlow(network string, destination netip.Addr) adapter.PreMatchAction {
 	return adapter.PreMatchFlow
-}
-
-func (s *ServerEndpoint) FlowDomainResolveOptions() adapter.DNSQueryOptions {
-	return s.innerDNSQueryOptions
 }
 
 func (s *ServerEndpoint) PortAddresses() (netip.Addr, netip.Addr) {
@@ -687,7 +672,7 @@ func (s *ServerEndpoint) DetachReturn(returnPath tun.Return) error {
 }
 
 func (s *ServerEndpoint) JudgeFlow(network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
-	return judgeOpenVPNFlow(s.router, s.Tag(), s.Type(), s.localAddresses, network, source, destination, firstPacket)
+	return s.judgeFlow(s.ctx, s, s.localAddresses, network, source, destination, firstPacket)
 }
 
 func (s *ServerEndpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
@@ -760,31 +745,16 @@ func (s *ServerEndpoint) DialContext(ctx context.Context, network string, destin
 		return nil, E.New("endpoint is not ready yet")
 	}
 	if destination.IsDomain() {
-		destinationAddresses, err := s.dnsRouter.Lookup(ctx, destination.Fqdn, s.innerDNSQueryOptions)
+		destinationAddresses, err := s.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
 			return nil, err
 		}
-		return dialer.DialSerialConcurrent(ctx, s.tcpConcurrent, s.device, network, destination, destinationAddresses)
+		return N.DialSerial(ctx, s.device, network, destination, destinationAddresses)
 	}
 	if !destination.Addr.IsValid() {
 		return nil, E.New("invalid destination: ", destination)
 	}
 	return s.device.DialContext(ctx, network, destination)
-}
-
-// DialParallel dials route-resolved addresses through the tunnel and races
-// them with dns.tcp_concurrent.
-func (s *ServerEndpoint) DialParallel(ctx context.Context, network string, destination M.Socksaddr, destinationAddresses []netip.Addr) (net.Conn, error) {
-	switch N.NetworkName(network) {
-	case N.NetworkTCP:
-		s.logger.InfoContext(ctx, "outbound connection to ", destination)
-	case N.NetworkUDP:
-		s.logger.InfoContext(ctx, "outbound packet connection to ", destination)
-	}
-	if !s.started.Load() {
-		return nil, E.New("endpoint is not ready yet")
-	}
-	return dialer.DialSerialConcurrent(ctx, s.tcpConcurrent, s.device, network, destination, destinationAddresses)
 }
 
 func (s *ServerEndpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
@@ -793,7 +763,7 @@ func (s *ServerEndpoint) ListenPacketWithDestination(ctx context.Context, destin
 		return nil, netip.Addr{}, E.New("endpoint is not ready yet")
 	}
 	if destination.IsDomain() {
-		destinationAddresses, err := s.dnsRouter.Lookup(ctx, destination.Fqdn, s.innerDNSQueryOptions)
+		destinationAddresses, err := s.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
 			return nil, netip.Addr{}, err
 		}
