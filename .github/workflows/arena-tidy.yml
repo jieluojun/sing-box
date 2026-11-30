@@ -4,7 +4,7 @@ on:
     branches: [xiaobaf14g-testing]
 
 permissions:
-  contents: read
+  contents: write
   pull-requests: write
 
 jobs:
@@ -12,37 +12,44 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.4'
           cache: false
-      - name: tidy and report
+      - name: tidy
+        run: |
+          go mod tidy
+          cd test && go mod tidy
+      - name: verify build
+        continue-on-error: true
+        run: |
+          set +e
+          go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./cmd/sing-box > /tmp/build.log 2>&1
+          echo "build exit=$?"
+          head -40 /tmp/build.log
+      - name: commit and push
+        run: |
+          if git diff --quiet -- go.mod go.sum test/go.mod test/go.sum; then
+            echo "no dependency changes"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add go.mod go.sum test/go.mod test/go.sum
+          git commit -m "chore(deps): go mod tidy for alpha.15"
+          git push origin HEAD:${{ github.event.pull_request.head.ref }}
+      - name: report
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          set +e
-          go mod tidy > /tmp/tidy.log 2>&1
-          echo "tidy exit=$?"
-          tail -20 /tmp/tidy.log
-          CHANGED=$(git diff --stat -- go.sum go.mod | tail -1)
           {
-            echo "tidy result: ${CHANGED:-no diff}"
-            echo ""
-            echo "<details><summary>go.sum 增量（可直接应用）</summary>"
-            echo ""
-            echo '```diff'
-            git diff -- go.sum | head -c 50000
+            echo "tidy/build finished"
             echo '```'
-            echo ""
-            echo "</details>"
-            echo ""
-            echo "<details><summary>go.mod diff</summary>"
-            echo ""
-            echo '```diff'
-            git diff -- go.mod | head -c 20000
+            tail -30 /tmp/build.log 2>/dev/null || true
             echo '```'
-            echo ""
-            echo "</details>"
           } > /tmp/report.md
           gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --body-file /tmp/report.md || true
-          exit 0
