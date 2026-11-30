@@ -1,0 +1,33 @@
+name: arena diag build
+on:
+  pull_request:
+    branches:
+      - xiaobaf14g-testing
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: diag build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Show versions
+        run: |
+          go version
+          git log --oneline -3
+      - name: Build
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./cmd/sing-box 2>&1 | head -80
+      - name: Vet-ish check
+        continue-on-error: true
+        run: |
+          go list -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./... 2>&1 | tail -30
