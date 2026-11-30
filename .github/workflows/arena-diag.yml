@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
   diag:
@@ -21,27 +22,25 @@ jobs:
           go-version: '1.27.4'
           cache: false
 
-      - name: Build (full log in summary)
+      - name: Build and report
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
-          echo "tags=$tags"
           set +e
+          tags="$(cat release/DEFAULT_BUILD_TAGS_OTHERS)"
           go build -tags "$tags" ./cmd/sing-box > /tmp/build.log 2>&1
           status=$?
           echo "exit=$status"
+          head -50 /tmp/build.log
           {
-            echo "### go build exit=$status"
+            echo "go build exit=$status"
+            echo "tags=$tags"
+            echo ""
             echo '```'
-            head -c 60000 /tmp/build.log
+            head -c 50000 /tmp/build.log
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          head -60 /tmp/build.log
+          } > /tmp/report.md
+          gh issue create --repo "$GITHUB_REPOSITORY" \
+            --title "diag build ${GITHUB_SHA:0:12} exit=$status" \
+            --body-file /tmp/report.md || true
           exit 0
-
-      - name: Upload build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-log
-          path: /tmp/build.log
-          if-no-files-found: ignore
