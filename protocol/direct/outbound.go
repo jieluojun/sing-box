@@ -10,12 +10,14 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
 	"github.com/sagernet/sing-box/common/dialer"
+	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	tun "github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing-tun/ping"
 	"github.com/sagernet/sing/common"
+	"github.com/sagernet/sing/common/bufio"
 	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
@@ -33,29 +35,27 @@ func RegisterOutbound(registry *outbound.Registry) {
 var (
 	_ N.ParallelDialer                   = (*Outbound)(nil)
 	_ dialer.ParallelNetworkDialer       = (*Outbound)(nil)
+	_ dialer.PacketDialerWithDestination = (*Outbound)(nil)
 	_ dialer.DirectDialer                = (*Outbound)(nil)
 	_ adapter.FlowOutbound               = (*Outbound)(nil)
-	_ adapter.FlowOutboundDomainResolver = (*Outbound)(nil)
 	_ adapter.InterfaceUpdateListener    = (*Outbound)(nil)
 )
 
+type parallelResolveDialer interface {
+	dialer.ParallelNetworkDialer
+	dialer.PacketDialerWithDestination
+}
+
 type Outbound struct {
 	outbound.Adapter
-	ctx                  context.Context
-	logger               logger.ContextLogger
-	network              adapter.NetworkManager
-	dialer               dialer.ParallelInterfaceDialer
-	domainResolveOptions adapter.DNSQueryOptions
-	domainStrategy       C.DomainStrategy
-	directDomainStrategy C.DomainStrategy
-	fallbackDelay        time.Duration
-	isEmpty              bool
-	myAddresses          common.TypedValue[[]netip.Prefix]
-	icmpPort             *ping.Port
-	proxyProto           uint8
-	// concurrent races resolved destination addresses (dns.tcp_concurrent);
-	// never with TCP Fast Open, which defers the handshake to the first write.
-	concurrent dialer.TCPConcurrentPolicy
+	ctx            context.Context
+	logger         logger.ContextLogger
+	network        adapter.NetworkManager
+	dialer         parallelResolveDialer
+	domainStrategy C.DomainStrategy
+	isEmpty        bool
+	myAddresses    common.TypedValue[[]netip.Prefix]
+	icmpPort       *ping.Port
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.DirectOutboundOptions) (adapter.Outbound, error) {
@@ -78,10 +78,8 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		logger:  logger,
 		network: service.FromContext[adapter.NetworkManager](ctx),
 		//nolint:staticcheck
-		domainStrategy:       C.DomainStrategy(options.DomainStrategy),
-		directDomainStrategy: C.DomainStrategy(options.DirectDomainStrategy),
-		fallbackDelay:        time.Duration(options.FallbackDelay),
-		dialer:               outboundDialer.(dialer.ParallelInterfaceDialer),
+		domainStrategy: C.DomainStrategy(options.DomainStrategy),
+		dialer:         outboundDialer.(parallelResolveDialer),
 		isEmpty: reflect.DeepEqual(options.DialerOptions, option.DialerOptions{
 			AbstractDialerOptions: option.AbstractDialerOptions{UDPFragmentDefault: true},
 		}),
@@ -102,7 +100,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		icmpControl := defaultDialer.ICMPControl()
 		outbound.icmpPort = ping.NewPort(ctx, logger, func(destination netip.Addr) control.Func {
 			return icmpControl
-		}, 0)
+		}, C.ICMPTimeout, C.ICMPFlowMax)
 	}
 	return outbound, nil
 }
@@ -140,7 +138,12 @@ func (h *Outbound) fetchMyAddresses() {
 			continue
 		}
 		found = true
-		myAddresses = append(myAddresses, myInterface.Addresses...)
+		for _, prefix := range myInterface.Addresses {
+			if prefix.Addr().Is6() && prefix.Addr().IsLinkLocalUnicast() {
+				prefix = netip.PrefixFrom(prefix.Addr(), prefix.Addr().BitLen())
+			}
+			myAddresses = append(myAddresses, prefix)
+		}
 	}
 	if !found {
 		return
@@ -221,6 +224,25 @@ func (h *Outbound) ListenPacket(ctx context.Context, destination M.Socksaddr) (n
 	return conn, nil
 }
 
+func (h *Outbound) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
+	if h.isMyLoopbackAddress(destination.Addr) {
+		return nil, netip.Addr{}, E.New("loopback connection to TUN range")
+	}
+	ctx, metadata := adapter.ExtendContext(ctx)
+	metadata.Outbound = h.Tag()
+	metadata.Destination = destination
+	h.logger.InfoContext(ctx, "outbound packet connection")
+	conn, destinationAddress, err := h.dialer.ListenPacketWithDestination(ctx, destination)
+	if err != nil {
+		return nil, netip.Addr{}, err
+	}
+	packetConn := iponly.NewPacketConn(h.logger, conn)
+	if destinationAddress.IsValid() && !metadata.UDPDisableDomainUnmapping {
+		return bufio.NewNATPacketConn(packetConn, M.SocksaddrFrom(destinationAddress, destination.Port), destination), netip.Addr{}, nil
+	}
+	return packetConn, destinationAddress, nil
+}
+
 func (h *Outbound) PreMatchFlow(network string, destination netip.Addr) adapter.PreMatchAction {
 	if network == N.NetworkICMP && h.icmpPort != nil {
 		if h.isMyLoopbackAddress(destination) {
@@ -257,7 +279,7 @@ func (h *Outbound) WritePackets(packets [][]byte) error {
 }
 
 func (h *Outbound) DialParallel(ctx context.Context, network string, destination M.Socksaddr, destinationAddresses []netip.Addr) (net.Conn, error) {
-	if h.isMyLoopbackAddress(destinationAddresses...) {
+	if h.isMyLoopbackAddress(destinationAddresses...) || destination.IsIP() && h.isMyLoopbackAddress(destination.Addr) {
 		return nil, E.New("loopback connection to TUN range")
 	}
 	ctx, metadata := adapter.ExtendContext(ctx)
@@ -271,47 +293,11 @@ func (h *Outbound) DialParallel(ctx context.Context, network string, destination
 	case N.NetworkUDP:
 		h.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
-	var preferIPv6 bool
-	switch h.directDomainStrategy {
-	case C.DomainStrategyAsIS:
-		preferIPv6 = len(destinationAddresses) > 0 && destinationAddresses[0].Is6()
-	case C.DomainStrategyIPv4Only:
-		destinationAddresses = common.Filter(destinationAddresses, netip.Addr.Is4)
-		if len(destinationAddresses) == 0 {
-			return nil, E.New("no IPv4 address available for ", destination)
-		}
-	case C.DomainStrategyIPv6Only:
-		destinationAddresses = common.Filter(destinationAddresses, netip.Addr.Is6)
-		if len(destinationAddresses) == 0 {
-			return nil, E.New("no IPv6 address available for ", destination)
-		}
-	case C.DomainStrategyPreferIPv6:
-		preferIPv6 = len(destinationAddresses) > 0
-	}
-	conn, err := dialer.DialConcurrentNetwork(ctx, h.concurrent, h.dialer, network, destination, destinationAddresses, preferIPv6, nil, nil, nil, h.fallbackDelay)
-	if err != nil {
-		return nil, err
-	}
-	if h.proxyProto > 0 {
-		source := metadata.Source
-		if !source.IsValid() {
-			source = M.SocksaddrFromNet(conn.LocalAddr())
-		}
-		if originDestination.Addr.Is6() {
-			source = M.SocksaddrFrom(netip.AddrFrom16(source.Addr.As16()), source.Port)
-		}
-		header := proxyproto.HeaderProxyFromAddrs(h.proxyProto, source.TCPAddr(), originDestination.TCPAddr())
-		_, err = header.WriteTo(conn)
-		if err != nil {
-			conn.Close()
-			return nil, E.Cause(err, "write proxy protocol header")
-		}
-	}
-	return conn, nil
+	return h.dialer.DialParallelNetwork(ctx, network, destination, destinationAddresses, nil, nil, nil, 0)
 }
 
 func (h *Outbound) DialParallelNetwork(ctx context.Context, network string, destination M.Socksaddr, destinationAddresses []netip.Addr, networkStrategy *C.NetworkStrategy, networkType []C.InterfaceType, fallbackNetworkType []C.InterfaceType, fallbackDelay time.Duration) (net.Conn, error) {
-	if h.isMyLoopbackAddress(destinationAddresses...) {
+	if h.isMyLoopbackAddress(destinationAddresses...) || destination.IsIP() && h.isMyLoopbackAddress(destination.Addr) {
 		return nil, E.New("loopback connection to TUN range")
 	}
 	ctx, metadata := adapter.ExtendContext(ctx)
@@ -325,61 +311,22 @@ func (h *Outbound) DialParallelNetwork(ctx context.Context, network string, dest
 	case N.NetworkUDP:
 		h.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
-	if fallbackDelay == 0 {
-		fallbackDelay = h.fallbackDelay
-	}
-	var preferIPv6 bool
-	switch h.directDomainStrategy {
-	case C.DomainStrategyAsIS:
-		preferIPv6 = len(destinationAddresses) > 0 && destinationAddresses[0].Is6()
-	case C.DomainStrategyIPv4Only:
-		destinationAddresses = common.Filter(destinationAddresses, netip.Addr.Is4)
-		if len(destinationAddresses) == 0 {
-			return nil, E.New("no IPv4 address available for ", destination)
-		}
-	case C.DomainStrategyIPv6Only:
-		destinationAddresses = common.Filter(destinationAddresses, netip.Addr.Is6)
-		if len(destinationAddresses) == 0 {
-			return nil, E.New("no IPv6 address available for ", destination)
-		}
-	case C.DomainStrategyPreferIPv6:
-		preferIPv6 = len(destinationAddresses) > 0
-	}
-	conn, err := dialer.DialConcurrentNetwork(ctx, h.concurrent, h.dialer, network, destination, destinationAddresses, preferIPv6, networkStrategy, networkType, fallbackNetworkType, fallbackDelay)
-	if err != nil {
-		return nil, err
-	}
-	if h.proxyProto > 0 {
-		source := metadata.Source
-		if !source.IsValid() {
-			source = M.SocksaddrFromNet(conn.LocalAddr())
-		}
-		if originDestination.Addr.Is6() {
-			source = M.SocksaddrFrom(netip.AddrFrom16(source.Addr.As16()), source.Port)
-		}
-		header := proxyproto.HeaderProxyFromAddrs(h.proxyProto, source.TCPAddr(), originDestination.TCPAddr())
-		_, err = header.WriteTo(conn)
-		if err != nil {
-			conn.Close()
-			return nil, E.Cause(err, "write proxy protocol header")
-		}
-	}
-	return conn, nil
+	return h.dialer.DialParallelNetwork(ctx, network, destination, destinationAddresses, networkStrategy, networkType, fallbackNetworkType, fallbackDelay)
 }
 
 func (h *Outbound) ListenSerialNetworkPacket(ctx context.Context, destination M.Socksaddr, destinationAddresses []netip.Addr, networkStrategy *C.NetworkStrategy, networkType []C.InterfaceType, fallbackNetworkType []C.InterfaceType, fallbackDelay time.Duration) (net.PacketConn, netip.Addr, error) {
-	if h.isMyLoopbackAddress(destinationAddresses...) {
+	if h.isMyLoopbackAddress(destinationAddresses...) || destination.IsIP() && h.isMyLoopbackAddress(destination.Addr) {
 		return nil, netip.Addr{}, E.New("loopback connection to TUN range")
 	}
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = h.Tag()
 	metadata.Destination = destination
 	h.logger.InfoContext(ctx, "outbound packet connection")
-	conn, newDestination, err := dialer.ListenSerialNetworkPacket(ctx, h.dialer, destination, destinationAddresses, networkStrategy, networkType, fallbackNetworkType, fallbackDelay)
+	conn, newDestination, err := h.dialer.ListenSerialNetworkPacket(ctx, destination, destinationAddresses, networkStrategy, networkType, fallbackNetworkType, fallbackDelay)
 	if err != nil {
 		return nil, netip.Addr{}, err
 	}
-	return conn, newDestination, nil
+	return iponly.NewPacketConn(h.logger, conn), newDestination, nil
 }
 
 func (h *Outbound) IsEmpty() bool {

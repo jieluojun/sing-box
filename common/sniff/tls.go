@@ -43,12 +43,26 @@ var (
 	errTLSInvalidClientHello = E.New("tls: invalid ClientHello")
 )
 
+const extensionEncryptedClientHello = 0xfe0d
+
 func TLSClientHello(ctx context.Context, metadata *adapter.InboundContext, reader io.Reader) error {
-	serverName, err := readTLSClientHelloServerName(reader)
-	if err != nil {
-		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-			return E.Cause1(ErrNeedMoreData, io.ErrUnexpectedEOF)
+	var clientHello *tls.ClientHelloInfo
+	err := tls.Server(bufio.NewReadOnlyConn(reader), &tls.Config{
+		GetConfigForClient: func(argHello *tls.ClientHelloInfo) (*tls.Config, error) {
+			clientHello = argHello
+			return nil, nil
+		},
+	}).HandshakeContext(ctx)
+	if clientHello != nil {
+		metadata.Protocol = C.ProtocolTLS
+		if domain := M.ParseSocksaddrHostPort(clientHello.ServerName, 0).Fqdn; domain != "" && (domain != metadata.ECHPublicName || !slices.Contains(clientHello.Extensions, extensionEncryptedClientHello)) {
+			metadata.Domain = domain
 		}
+		return nil
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return E.Cause1(ErrNeedMoreData, err)
+	} else {
 		return err
 	}
 	metadata.Protocol = C.ProtocolTLS

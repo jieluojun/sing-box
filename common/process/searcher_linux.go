@@ -147,6 +147,86 @@ func (s *linuxSearcher) resolveSocketByNetlink(network string, source netip.Addr
 	return dumpSocketDiag(family, protocol, source, destination)
 }
 
+// The socket keeps the uid it was created with, while /proc reflects the
+// current uid of the process, so a socket created before a privilege drop
+// only appears under a scan of all users. On Android, netd chowns the DNS
+// sockets it opens on behalf of an app to the app's uid.
+func (s *linuxSearcher) findProcessPaths(targetInode, uid uint32) ([]string, error) {
+	scanUIDs := []uint32{uid}
+	if !C.IsAndroid {
+		scanUIDs = append(scanUIDs, processPathsAllUsers)
+	}
+	for _, scanUID := range scanUIDs {
+		if cached, ok := s.processPathCache.Get(scanUID); ok {
+			if processPaths, found := cached.entries[targetInode]; found {
+				return processPaths, nil
+			}
+		}
+		processPaths, err := buildProcessPaths(scanUID)
+		if err != nil {
+			return nil, err
+		}
+		s.processPathCache.Add(scanUID, &uidProcessPaths{entries: processPaths})
+		inodePaths, found := processPaths[targetInode]
+		if found {
+			return inodePaths, nil
+		}
+	}
+	return nil, E.New("process of uid(", uid, "), inode(", targetInode, ") not found")
+}
+
+func buildProcessPaths(uid uint32) (map[uint32][]string, error) {
+	files, err := os.ReadDir(pathProc)
+	if err != nil {
+		return nil, err
+	}
+	buffer := make([]byte, syscall.PathMax)
+	processPaths := make(map[uint32][]string)
+	for _, file := range files {
+		if !file.IsDir() || !isPid(file.Name()) {
+			continue
+		}
+		info, err := file.Info()
+		if err != nil {
+			if isIgnorableProcError(err) {
+				continue
+			}
+			return nil, err
+		}
+		if uid != processPathsAllUsers && info.Sys().(*syscall.Stat_t).Uid != uid {
+			continue
+		}
+		processPath := filepath.Join(pathProc, file.Name())
+		fdPath := filepath.Join(processPath, "fd")
+		exePath, err := os.Readlink(filepath.Join(processPath, "exe"))
+		if err != nil {
+			if isIgnorableProcError(err) {
+				continue
+			}
+			return nil, err
+		}
+		exePath = strings.TrimSuffix(exePath, " (deleted)")
+		fds, err := os.ReadDir(fdPath)
+		if err != nil {
+			continue
+		}
+		for _, fd := range fds {
+			n, err := syscall.Readlink(filepath.Join(fdPath, fd.Name()), buffer)
+			if err != nil {
+				continue
+			}
+			inode, ok := parseSocketInode(buffer[:n])
+			if !ok {
+				continue
+			}
+			if !slices.Contains(processPaths[inode], exePath) {
+				processPaths[inode] = append(processPaths[inode], exePath)
+			}
+		}
+	}
+	return processPaths, nil
+}
+
 func isIgnorableProcError(err error) bool {
 	return os.IsNotExist(err) || os.IsPermission(err) || errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.ENOTDIR)
 }

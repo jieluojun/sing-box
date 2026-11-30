@@ -4,6 +4,7 @@ package tailscale
 
 import (
 	"encoding/hex"
+	"io"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -15,16 +16,17 @@ import (
 )
 
 type tunDeviceAdapter struct {
-	tun        singTun.Tun
-	linuxTUN   singTun.LinuxTUN
-	reader     *wgtun.Reader
-	events     chan wgTun.Event
-	mtu        int
-	logger     logger.ContextLogger
-	debugTun   bool
-	readCount  atomic.Uint32
-	writeCount atomic.Uint32
-	closeOnce  sync.Once
+	tun         singTun.Tun
+	linuxTUN    singTun.LinuxTUN
+	readBuffers [][]byte
+	readSizes   []int
+	events      chan wgTun.Event
+	mtu         int
+	logger      logger.ContextLogger
+	debugTun    bool
+	readCount   atomic.Uint32
+	writeCount  atomic.Uint32
+	closeOnce   sync.Once
 }
 
 func newTunDeviceAdapter(tun singTun.Tun, mtu int, logger logger.ContextLogger) (wgTun.Device, error) {
@@ -54,13 +56,36 @@ func (a *tunDeviceAdapter) File() *os.File {
 }
 
 func (a *tunDeviceAdapter) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
-	n, err := a.reader.Read(slab, packets)
-	if a.debugTun {
-		wgtun.ReadPackets(slab, packets[:n], func(packet []byte) {
-			a.debugPacket("read", packet)
-		})
+	if a.linuxTUN != nil {
+		stride := wgTun.ReadPacketSpacing + a.mtu
+		batchSize := min(len(packets), (len(slab)-wgTun.ReadPacketSpacing)/stride)
+		if cap(a.readBuffers) < batchSize {
+			a.readBuffers = make([][]byte, batchSize)
+			a.readSizes = make([]int, batchSize)
+		}
+		buffers := a.readBuffers[:batchSize]
+		for i := range buffers {
+			buffers[i] = slab[i*stride : (i+1)*stride]
+		}
+		count, err := a.linuxTUN.BatchRead(buffers, wgTun.ReadPacketSpacing-singTun.PacketOffset, a.readSizes[:batchSize])
+		for i := range count {
+			offset := i*stride + wgTun.ReadPacketSpacing
+			packets[i] = wgTun.ReadPacket{Offset: offset, Size: a.readSizes[i]}
+			a.debugPacket("read", slab[offset:offset+a.readSizes[i]])
+		}
+		return count, err
 	}
-	return n, err
+	readBuf := slab[wgTun.ReadPacketSpacing-singTun.PacketOffset : len(slab)-wgTun.ReadPacketSpacing]
+	n, err := a.tun.Read(readBuf)
+	if err != nil {
+		return 0, err
+	}
+	if n < singTun.PacketOffset {
+		return 0, io.ErrUnexpectedEOF
+	}
+	packets[0] = wgTun.ReadPacket{Offset: wgTun.ReadPacketSpacing, Size: n - singTun.PacketOffset}
+	a.debugPacket("read", readBuf[singTun.PacketOffset:n])
+	return 1, nil
 }
 
 func (a *tunDeviceAdapter) Write(bufs [][]byte, offset int) (count int, err error) {

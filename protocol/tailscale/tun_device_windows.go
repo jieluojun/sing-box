@@ -68,16 +68,12 @@ func (a *tunDeviceAdapter) File() *os.File {
 }
 
 func (a *tunDeviceAdapter) Read(slab []byte, packets []wgTun.ReadPacket) (int, error) {
-	const spacing = wgTun.ReadPacketSpacing
 	packet, release, err := a.tun.ReadPacket()
 	if err != nil {
 		return 0, err
 	}
 	defer release()
-	if len(packet) > len(slab)-2*spacing {
-		return 0, io.ErrShortBuffer
-	}
-	packets[0] = wgTun.ReadPacket{Offset: spacing, Size: copy(slab[spacing:], packet)}
+	packets[0] = wgTun.ReadPacket{Offset: wgTun.ReadPacketSpacing, Size: copy(slab[wgTun.ReadPacketSpacing:len(slab)-wgTun.ReadPacketSpacing], packet)}
 	return 1, nil
 }
 

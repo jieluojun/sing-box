@@ -206,8 +206,11 @@ func (s *URLTest) All() []string {
 // Selected is on the dial path: one atomic load of the route. Only a cold
 // group without a decision yet runs a selection.
 func (s *URLTest) Selected(network string) adapter.Outbound {
-	if network != N.NetworkUDP {
-		network = N.NetworkTCP
+	var outbound adapter.Outbound
+	if network == N.NetworkUDP {
+		outbound = s.group.selectedOutboundUDP.Load()
+	} else {
+		outbound = s.group.selectedOutboundTCP.Load()
 	}
 	if outbound := s.group.currentRoute().get(network); outbound != nil {
 		return outbound
@@ -220,19 +223,22 @@ func (s *URLTest) AttachConnection(closer io.Closer) func() {
 	return s.group.interruptGroup.Add(closer, true)
 }
 
-func (s *URLTest) References() []string {
+func (s *URLTest) References() ([]string, []string) {
 	group := s.group
 	if group == nil {
-		return nil
+		return nil, nil
 	}
 	route := group.currentRoute()
 	var references []string
-	for _, outbound := range []adapter.Outbound{route.pin, route.tcp, route.udp} {
-		if outbound != nil && !slices.Contains(references, outbound.Tag()) {
-			references = append(references, outbound.Tag())
-		}
+	selectedOutboundTCP := group.selectedOutboundTCP.Load()
+	selectedOutboundUDP := group.selectedOutboundUDP.Load()
+	if selectedOutboundTCP != nil {
+		references = append(references, selectedOutboundTCP.Tag())
 	}
-	return references
+	if selectedOutboundUDP != nil && selectedOutboundUDP != selectedOutboundTCP {
+		references = append(references, selectedOutboundUDP.Tag())
+	}
+	return references, nil
 }
 
 func (s *URLTest) SelectPreMatchOutbound(metadata *adapter.InboundContext, selectOutbound func(adapter.Outbound) (adapter.Outbound, adapter.PreMatchAction)) (adapter.Outbound, adapter.PreMatchAction) {
@@ -316,7 +322,9 @@ func (s *URLTest) CheckOutbounds() {
 }
 
 func (s *URLTest) PerformUpdateCheck() {
-	s.group.performUpdateCheck()
+	if s.group.performUpdateCheck() {
+		s.group.history.NotifyUpdated()
+	}
 }
 
 func (s *URLTest) InterfaceUpdated(ctx context.Context) {
@@ -346,9 +354,17 @@ func (s *URLTest) isGroupActive() bool {
 
 func (s *URLTest) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	s.group.Touch()
-	normNet := N.NetworkTCP
-	if N.NetworkName(network) == N.NetworkUDP {
-		normNet = N.NetworkUDP
+	var outbound adapter.Outbound
+	switch N.NetworkName(network) {
+	case N.NetworkTCP:
+		outbound = s.group.selectedOutboundTCP.Load()
+	case N.NetworkUDP:
+		outbound = s.group.selectedOutboundUDP.Load()
+	default:
+		return nil, E.Extend(N.ErrUnknownNetwork, network)
+	}
+	if outbound == nil {
+		outbound, _ = s.group.Select(network)
 	}
 
 	outbound := s.Selected(normNet)
@@ -363,13 +379,19 @@ func (s *URLTest) DialContext(ctx context.Context, network string, destination M
 	}
 
 	s.logger.ErrorContext(ctx, err)
-	s.group.onOutboundFailed(outbound, normNet)
+	if !E.IsClosedOrCanceled(err) {
+		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkName(network)))
+		s.PerformUpdateCheck()
+	}
 	return nil, err
 }
 
 func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {
 	s.group.Touch()
-	outbound := s.Selected(N.NetworkUDP)
+	outbound := s.group.selectedOutboundUDP.Load()
+	if outbound == nil {
+		outbound, _ = s.group.Select(N.NetworkUDP)
+	}
 	if outbound == nil {
 		return nil, E.New("missing supported outbound")
 	}
@@ -381,7 +403,10 @@ func (s *URLTest) ListenPacket(ctx context.Context, destination M.Socksaddr) (ne
 	}
 
 	s.logger.ErrorContext(ctx, err)
-	s.group.onOutboundFailed(outbound, N.NetworkUDP)
+	if !E.IsClosedOrCanceled(err) {
+		s.group.history.DeleteURLTestHistory(RealTag(outbound, N.NetworkUDP))
+		s.PerformUpdateCheck()
+	}
 	return nil, err
 }
 
@@ -429,26 +454,17 @@ type URLTestGroup struct {
 	tolerance                    uint16
 	idleTimeout                  time.Duration
 	history                      *urltest.HistoryStorage
-	checking                     sync.Mutex
-	route                        atomic.Pointer[urlTestRoute]
-	routeAccess                  sync.Mutex
-	pinStore                     *urlTestPinStore
+	checking                     atomic.Bool
+	selectedOutboundTCP          common.TypedValue[adapter.Outbound]
+	selectedOutboundUDP          common.TypedValue[adapter.Outbound]
 	interruptGroup               *interrupt.Group
 	interruptExternalConnections bool
 	access                       sync.Mutex
 	ticker                       *time.Ticker
 	close                        chan struct{}
 	started                      atomic.Bool
-	lastActive                   atomic.Int64 // urlTestClock reading of the last use
-	tickerRunning                atomic.Bool
-	closed                       bool
-
-	probePending         atomic.Bool
-	cooldownEnd          atomic.Int64
-	emergencyCooldownEnd atomic.Int64
-
-	fallback       URLTestFallback
-	expectedStatus *urltest.StatusMatcher
+	closed                       atomic.Bool
+	lastActive                   common.TypedValue[time.Time]
 }
 
 func NewURLTestGroup(ctx context.Context, outboundManager adapter.OutboundManager, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, tolerance uint16, idleTimeout time.Duration, fallback URLTestFallback, interruptExternalConnections bool, expectedStatus *urltest.StatusMatcher) (*URLTestGroup, error) {
@@ -499,13 +515,9 @@ func NewURLTestGroup(ctx context.Context, outboundManager adapter.OutboundManage
 func (g *URLTestGroup) PostStart() {
 	g.access.Lock()
 	defer g.access.Unlock()
-	if g.closed {
-		return
-	}
 	g.started.Store(true)
-	g.markActive()
-
-	go g.startupCheckWithBackoff()
+	g.lastActive.Store(time.Now())
+	go g.CheckOutbounds(g.ctx, false)
 }
 
 // urlTestClockBase anchors lastActive to the monotonic clock, so recording
@@ -530,14 +542,13 @@ func (g *URLTestGroup) Touch() {
 	if !g.started.Load() {
 		return
 	}
-	if g.tickerRunning.Load() {
-		g.markActive()
-		return
-	}
 	g.access.Lock()
 	defer g.access.Unlock()
-	g.markActive()
-	if g.ticker != nil || g.closed {
+	if g.closed.Load() {
+		return
+	}
+	if g.ticker != nil {
+		g.lastActive.Store(time.Now())
 		return
 	}
 	ticker := time.NewTicker(g.interval)
@@ -570,12 +581,15 @@ func (g *URLTestGroup) stopTickerLocked() {
 func (g *URLTestGroup) Close() error {
 	g.access.Lock()
 	defer g.access.Unlock()
-	if g.closed {
+	if g.closed.Swap(true) {
 		return nil
 	}
-	g.closed = true
-	g.started.Store(false)
-	g.stopTickerLocked()
+	if g.ticker != nil {
+		g.ticker.Stop()
+		g.ticker = nil
+		g.pause.UnregisterCallback(g.pauseCallback)
+		g.pauseCallback = nil
+	}
 	close(g.close)
 	return nil
 }
@@ -595,8 +609,20 @@ func (g *URLTestGroup) coldSelect(network string) adapter.Outbound {
 
 // Select returns the member the route would use for network.
 func (g *URLTestGroup) Select(network string) (adapter.Outbound, bool) {
-	if network != N.NetworkUDP {
-		network = N.NetworkTCP
+	var minDelay uint16
+	var minOutbound adapter.Outbound
+	var selectedOutbound adapter.Outbound
+	switch network {
+	case N.NetworkTCP:
+		selectedOutbound = g.selectedOutboundTCP.Load()
+	case N.NetworkUDP:
+		selectedOutbound = g.selectedOutboundUDP.Load()
+	}
+	if selectedOutbound != nil {
+		if history := g.history.LoadURLTestHistory(RealTag(selectedOutbound, network)); history != nil {
+			minOutbound = selectedOutbound
+			minDelay = history.Delay
+		}
 	}
 	route := g.currentRoute()
 	if route.pinned(network) {
@@ -883,92 +909,158 @@ func (g *URLTestGroup) urlTest(ctx context.Context, force bool) (map[string]uint
 	if !g.checking.TryLock() {
 		return make(map[string]uint16), nil
 	}
-	defer g.checking.Unlock()
-	return g.urlTestLocked(ctx, force)
-}
-
-func (g *URLTestGroup) urlTestWait(ctx context.Context, force bool) (map[string]uint16, error) {
-	g.checking.Lock()
-	defer g.checking.Unlock()
-	return g.urlTestLocked(ctx, force)
-}
-
-func (g *URLTestGroup) urlTestLocked(ctx context.Context, force bool) (map[string]uint16, error) {
-	ctx = urltest.ContextWithUnifiedDelay(ctx, urltest.UnifiedDelayFromContext(g.ctx))
-	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.probeScope(), g.link, g.expectedStatus, g.interval, force)
-	select {
-	case <-ctx.Done():
-	default:
-		g.performUpdateCheck()
-	}
+	defer g.checking.Store(false)
+	result := urlTestOutbounds(ctx, g.outbound, g.history, g.logger, g.outbounds, g.link, g.interval, force)
+	g.performUpdateCheck()
+	g.history.NotifyUpdated()
 	return result, nil
 }
 
-// performUpdateCheck moves the networks in auto mode to the best member
-// after a health check.
-func (g *URLTestGroup) performUpdateCheck() {
-	g.transition(func(route urlTestRoute) urlTestRoute {
-		for _, network := range urlTestNetworks {
-			if route.pinned(network) {
-				continue
-			}
-			current := route.get(network)
-			outbound, exists := g.selectFor(network, current)
-			if outbound == nil || outbound == current {
-				continue
-			}
-			var currentAlive bool
-			if current != nil {
-				history := g.history.LoadURLTestHistory(RealTag(current, network))
-				currentAlive = history != nil && history.Delay > 0
-			}
-			if current == nil || exists || !currentAlive {
-				route = route.with(network, outbound)
-			}
-		}
-		return route
-	})
+type urlTestResult struct {
+	delay uint16
+	err   error
 }
 
-func (g *URLTestGroup) loadOutbounds() []adapter.Outbound {
-	g.outboundsAccess.RLock()
-	defer g.outboundsAccess.RUnlock()
-	return g.outbounds
+type urlTestBatch struct {
+	ctx      context.Context
+	outbound adapter.OutboundManager
+	history  *urltest.HistoryStorage
+	logger   log.Logger
+	batch    *batch.Batch[any]
+	checked  map[string]bool
+	groups   []adapter.OutboundGroup
+	access   sync.Mutex
+	result   map[string]uint16
+	stored   map[string]*adapter.URLTestHistory
+	deleted  []string
 }
 
-func (g *URLTestGroup) storeOutbounds(outbounds []adapter.Outbound) {
-	g.outboundsAccess.Lock()
-	g.outbounds = outbounds
-	g.outboundsAccess.Unlock()
+func URLTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, force bool) map[string]uint16 {
+	result := urlTestOutbounds(ctx, outboundManager, history, logger, outbounds, link, interval, force)
+	history.NotifyUpdated()
+	return result
 }
 
-// replaceOutbounds applies a provider update. Providers may recreate members
-// under unchanged tags, so the route follows them by tag; a pinned member
-// that is gone returns its networks to auto mode.
-func (g *URLTestGroup) replaceOutbounds(outbounds []adapter.Outbound) {
-	g.transition(func(route urlTestRoute) urlTestRoute {
-		g.storeOutbounds(outbounds)
-		if route.pin != nil && !slices.Contains(outbounds, route.pin) {
-			if replacement := outboundByTag(outbounds, route.pin.Tag()); replacement != nil {
-				route = route.withPin(replacement)
-			} else {
-				route.pin = nil
-			}
-		}
-		for _, network := range urlTestNetworks {
-			if route.pinned(network) {
-				continue
-			}
-			if current := route.get(network); current == nil || !slices.Contains(outbounds, current) {
-				outbound, _ := g.selectFor(network, nil)
-				route = route.with(network, outbound)
-			}
-		}
-		return route
-	})
-	if g.history != nil {
-		g.history.NotifyUpdated()
+func urlTestOutbounds(ctx context.Context, outboundManager adapter.OutboundManager, history *urltest.HistoryStorage, logger log.Logger, outbounds []adapter.Outbound, link string, interval time.Duration, force bool) map[string]uint16 {
+	b, _ := batch.New(ctx, batch.WithConcurrencyNum[any](10))
+	testBatch := &urlTestBatch{
+		ctx:      ctx,
+		outbound: outboundManager,
+		history:  history,
+		logger:   logger,
+		batch:    b,
+		checked:  make(map[string]bool),
+		result:   make(map[string]uint16),
+		stored:   make(map[string]*adapter.URLTestHistory),
 	}
+	testBatch.test(outbounds, link, interval, force)
+	b.Wait()
+	history.UpdateURLTestHistory(testBatch.stored, testBatch.deleted)
+	for _, outboundGroup := range testBatch.groups {
+		groupHistory := history.LoadURLTestHistory(RealTag(outboundGroup, N.NetworkTCP))
+		if groupHistory != nil {
+			testBatch.result[outboundGroup.Tag()] = groupHistory.Delay
+		}
+	}
+	return testBatch.result
+}
+
+func (b *urlTestBatch) test(outbounds []adapter.Outbound, link string, interval time.Duration, force bool) {
+	for _, detour := range outbounds {
+		tag := detour.Tag()
+		if b.checked[tag] {
+			continue
+		}
+		switch nested := detour.(type) {
+		case *URLTest:
+			b.checked[tag] = true
+			b.groups = append(b.groups, nested)
+			b.batch.Go(tag, func() (any, error) {
+				nestedResult, _ := nested.group.urlTest(b.ctx, force)
+				b.access.Lock()
+				maps.Copy(b.result, nestedResult)
+				b.access.Unlock()
+				return nil, nil
+			})
+		case adapter.OutboundGroup:
+			b.checked[tag] = true
+			b.groups = append(b.groups, nested)
+			b.test(common.FilterNotNil(common.Map(nested.All(), func(it string) adapter.Outbound {
+				member, _ := b.outbound.Outbound(it)
+				return member
+			})), link, interval, force)
+		default:
+			history := b.history.LoadURLTestHistory(tag)
+			if !force && history != nil && time.Since(history.Time) < interval {
+				continue
+			}
+			b.checked[tag] = true
+			b.batch.Go(tag, func() (any, error) {
+				testCtx, cancel := context.WithTimeout(b.ctx, C.TCPTimeout)
+				defer cancel()
+				testChan := make(chan urlTestResult, 1)
+				go func() {
+					delay, testErr := urltest.URLTest(testCtx, link, detour)
+					testChan <- urlTestResult{delay, testErr}
+				}()
+				var testResult urlTestResult
+				select {
+				case testResult = <-testChan:
+				case <-testCtx.Done():
+					testResult.err = testCtx.Err()
+				}
+				if testResult.err != nil {
+					if b.ctx.Err() != nil {
+						return nil, nil
+					}
+					b.logger.Debug("outbound ", tag, " unavailable: ", testResult.err)
+					b.access.Lock()
+					b.deleted = append(b.deleted, tag)
+					b.access.Unlock()
+				} else {
+					b.logger.Debug("outbound ", tag, " available: ", testResult.delay, "ms")
+					b.access.Lock()
+					b.stored[tag] = &adapter.URLTestHistory{
+						Time:  time.Now(),
+						Delay: testResult.delay,
+					}
+					b.result[tag] = testResult.delay
+					b.access.Unlock()
+				}
+				return nil, nil
+			})
+		}
+		return route
+	})
+}
+
+func (g *URLTestGroup) performUpdateCheck() bool {
+	g.updateAccess.Lock()
+	defer g.updateAccess.Unlock()
+	var (
+		updated  bool
+		selected bool
+	)
+	selectedOutboundTCP := g.selectedOutboundTCP.Load()
+	if outbound, _ := g.Select(N.NetworkTCP); outbound != nil && outbound != selectedOutboundTCP {
+		if selectedOutboundTCP != nil {
+			updated = true
+		}
+		g.selectedOutboundTCP.Store(outbound)
+		selected = true
+	}
+	selectedOutboundUDP := g.selectedOutboundUDP.Load()
+	if outbound, _ := g.Select(N.NetworkUDP); outbound != nil && outbound != selectedOutboundUDP {
+		if selectedOutboundUDP != nil {
+			updated = true
+		}
+		g.selectedOutboundUDP.Store(outbound)
+		selected = true
+	}
+	if updated {
+		g.interruptGroup.Interrupt(g.interruptExternalConnections)
+	}
+	return selected
 }
 
 func containsOutbound(outbounds []adapter.Outbound, selected adapter.Outbound) bool {

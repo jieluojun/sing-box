@@ -28,7 +28,6 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-        ebpf: [false, true]
     steps:
       - name: Checkout PR merge commit
         uses: actions/checkout@v6
@@ -43,15 +42,10 @@ jobs:
           CGO_ENABLED: '0'
           GOOS: linux
           GOARCH: ${{ matrix.arch }}
-          EBPF: ${{ matrix.ebpf }}
         run: |
           set -euo pipefail
           tags=$(cat release/DEFAULT_BUILD_TAGS_OTHERS)
           suffix=''
-          if [ "$EBPF" = true ]; then
-            tags="${tags},with_ebpf"
-            suffix='-ebpf'
-          fi
           version="pr-${GITHUB_SHA:0:12}"
           commit=$(git rev-parse --verify HEAD^{commit})
           build_time=${SOURCE_DATE_EPOCH:-$(date -u +%s)}

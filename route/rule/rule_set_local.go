@@ -17,6 +17,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
+	"github.com/sagernet/sing/common/json"
 	"github.com/sagernet/sing/common/logger"
 	"github.com/sagernet/sing/service/filemanager"
 )
@@ -24,9 +25,15 @@ import (
 var _ adapter.RuleSet = (*LocalRuleSet)(nil)
 
 type LocalRuleSet struct {
-	abstractRuleSet
-	watcher  *fswatch.Watcher
-	reloadMu sync.Mutex
+	ctx        context.Context
+	logger     logger.Logger
+	tag        string
+	content    atomic.Pointer[ruleSetContent]
+	fileFormat string
+	watcher    *fswatch.Watcher
+	access     sync.Mutex
+	callbacks  list.List[adapter.RuleSetUpdateCallback]
+	refs       atomic.Int32
 }
 
 func NewLocalRuleSet(ctx context.Context, logger logger.ContextLogger, tag string, options option.RuleSet) (*LocalRuleSet, error) {
@@ -84,6 +91,14 @@ func NewLocalRuleSet(ctx context.Context, logger logger.ContextLogger, tag strin
 	return ruleSet, nil
 }
 
+func (s *LocalRuleSet) Name() string {
+	return s.tag
+}
+
+func (s *LocalRuleSet) String() string {
+	return s.content.Load().String()
+}
+
 func (s *LocalRuleSet) StartContext(ctx context.Context, startContext *adapter.HTTPStartContext) error {
 	if s.watcher != nil {
 		err := s.watcher.Start()
@@ -95,17 +110,51 @@ func (s *LocalRuleSet) StartContext(ctx context.Context, startContext *adapter.H
 }
 
 func (s *LocalRuleSet) reloadFile(path string) error {
-	s.reloadMu.Lock()
-	defer s.reloadMu.Unlock()
+	var ruleSet option.PlainRuleSetCompat
+	switch s.fileFormat {
+	case C.RuleSetFormatSource, "":
+		content, err := filemanager.ReadFile(s.ctx, path)
+		if err != nil {
+			return err
+		}
+		ruleSet, err = json.UnmarshalExtended[option.PlainRuleSetCompat](content)
+		if err != nil {
+			return err
+		}
+	case C.RuleSetFormatBinary:
+		setFile, err := filemanager.Open(s.ctx, path)
+		if err != nil {
+			return err
+		}
+		defer setFile.Close()
+		ruleSet, err = srs.Read(setFile, false)
+		if err != nil {
+			return err
+		}
+	default:
+		return E.New("unknown rule-set format: ", s.fileFormat)
+	}
+	ruleSet, err := mmapRuleSet(s.ctx, s.logger, s.tag, ruleSet)
+	if err != nil {
+		return err
+	}
+	plainRuleSet, err := ruleSet.Upgrade()
+	if err != nil {
+		return err
+	}
+	return s.reloadRules(plainRuleSet.Rules)
+}
 
 	file, err := filemanager.Open(s.ctx, path)
 	if err != nil {
 		return err
 	}
-	defer file.Close()
-	content, err := io.ReadAll(file)
-	if err != nil {
-		return err
+	s.content.Store(&ruleSetContent{rules: rules, metadata: metadata})
+	s.access.Lock()
+	callbacks := s.callbacks.Array()
+	s.access.Unlock()
+	for _, callback := range callbacks {
+		callback(s)
 	}
 	err = s.loadBytes(content, s)
 	if err != nil {
@@ -119,21 +168,27 @@ func (s *LocalRuleSet) reloadFile(path string) error {
 	return nil
 }
 
-func (s *LocalRuleSet) getPath(ctx context.Context, path string) (string, error) {
-	if path == "" {
-		path = s.tag
-		switch s.format {
-		case C.RuleSetFormatSource, "":
-			path += ".json"
-		case C.RuleSetFormatBinary:
-			path += ".srs"
-		}
+func (s *LocalRuleSet) Metadata() adapter.RuleSetMetadata {
+	return s.content.Load().metadata
+}
+
+func (s *LocalRuleSet) ExtractIPSet() []*netipx.IPSet {
+	return common.FlatMap(s.content.Load().rules, extractIPSetFromRule)
+}
+
+func (s *LocalRuleSet) IncRef() {
+	s.refs.Add(1)
+}
+
+func (s *LocalRuleSet) DecRef() {
+	if s.refs.Add(-1) < 0 {
+		panic("rule-set: negative refs")
 	}
-	path = filemanager.BasePath(ctx, path)
-	path, _ = filepath.Abs(path)
-	info, err := filemanager.Stat(ctx, path)
-	if err == nil && info.IsDir() {
-		return "", E.New("rule_set path is a directory: ", path)
+}
+
+func (s *LocalRuleSet) Cleanup() {
+	if s.refs.Load() == 0 {
+		s.content.Store(&ruleSetContent{})
 	}
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", E.Cause(err, "check rule-set path")
@@ -153,6 +208,14 @@ func (s *LocalRuleSet) PostStart() error {
 }
 
 func (s *LocalRuleSet) Close() error {
-	s.clearRules()
+	s.content.Store(&ruleSetContent{})
 	return common.Close(common.PtrOrNil(s.watcher))
+}
+
+func (s *LocalRuleSet) Match(metadata *adapter.InboundContext) bool {
+	return s.content.Load().Match(metadata)
+}
+
+func (s *LocalRuleSet) loadContent() *ruleSetContent {
+	return s.content.Load()
 }

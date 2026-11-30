@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GO_VERSION: '1.27.1'
+  GO_VERSION: '1.27.4'
   # 预装 NDK 没有 r28+ 时才下载这个版本。
   NDK_VERSION: r28c
   # 图形客户端源码：reF1nd 客户端的 MiChongs fork，已合入上游同版本的客户端改动。
@@ -133,13 +133,12 @@ jobs:
             echo "go list $*"
             env "$@" go list -deps -tags "$TAGS" ./cmd/sing-box > /dev/null
           }
-          TAGS="${OTHERS},with_ebpf"
+          TAGS="$OTHERS"
           for target in linux/amd64 linux/arm64 linux/386 linux/arm linux/mipsle linux/mips64le linux/riscv64 linux/loong64; do
             list GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0
           done
           list GOOS=linux GOARCH=amd64 CGO_ENABLED=1
           list GOOS=linux GOARCH=arm64 CGO_ENABLED=1
-          TAGS="$OTHERS"
           for target in darwin/amd64 darwin/arm64 freebsd/amd64 freebsd/arm64; do
             list GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0
           done
@@ -147,19 +146,8 @@ jobs:
           for target in windows/amd64 windows/arm64 windows/386; do
             list GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0
           done
-          TAGS="${OTHERS},with_easytier"
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-            list GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0
-          done
-          TAGS="${WINDOWS},with_easytier"
-          for target in windows/amd64 windows/arm64; do
-            list GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0
-          done
-          TAGS="${OTHERS},with_naive_outbound,with_xhttp,netgo,with_ebpf"
+          TAGS="${OTHERS},with_naive_outbound,netgo"
           list GOOS=android GOARCH=arm64 CGO_ENABLED=1
-          TAGS="${OTHERS},with_naive_outbound,with_xhttp,netgo,with_ebpf,with_easytier"
-          list GOOS=android GOARCH=arm64 CGO_ENABLED=1
-          go list -deps ./cmd/internal/build_libbox > /dev/null
           du -sh ~/go/pkg/mod
 
       - name: Save Go module cache
@@ -196,16 +184,16 @@ jobs:
           - { goos: windows, goarch: arm64,    ext: .exe, tags_src: windows, suffix: '' }
           - { goos: windows, goarch: '386',    ext: .exe, tags_src: windows, suffix: '' }
           # Linux（每个 target 同时出普通版与 -ebpf 版）
-          - { goos: linux,   goarch: amd64,    ext: '',   tags_src: others,  suffix: '',          ebpf: true }
-          - { goos: linux,   goarch: amd64,    ext: '',   tags_src: others,  suffix: -v3-glibc,   ebpf: true, goamd64: v3, cgo: '1' }
-          - { goos: linux,   goarch: arm64,    ext: '',   tags_src: others,  suffix: '',          ebpf: true }
-          - { goos: linux,   goarch: arm64,    ext: '',   tags_src: others,  suffix: -musl,       ebpf: true, cgo: '1', cc_target: aarch64-linux-musl }
-          - { goos: linux,   goarch: '386',    ext: '',   tags_src: others,  suffix: '',          ebpf: true }
-          - { goos: linux,   goarch: arm,      ext: '',   tags_src: others,  suffix: -v7,         ebpf: true, goarm: '7' }
-          - { goos: linux,   goarch: mipsle,   ext: '',   tags_src: others,  suffix: -softfloat,  ebpf: true, gomips: softfloat }
-          - { goos: linux,   goarch: mips64le, ext: '',   tags_src: others,  suffix: -softfloat,  ebpf: true, gomips: softfloat }
-          - { goos: linux,   goarch: riscv64,  ext: '',   tags_src: others,  suffix: '',          ebpf: true }
-          - { goos: linux,   goarch: loong64,  ext: '',   tags_src: others,  suffix: '',          ebpf: true }
+          - { goos: linux,   goarch: amd64,    ext: '',   tags_src: others,  suffix: '' }
+          - { goos: linux,   goarch: amd64,    ext: '',   tags_src: others,  suffix: -v3-glibc, goamd64: v3, cgo: '1' }
+          - { goos: linux,   goarch: arm64,    ext: '',   tags_src: others,  suffix: '' }
+          - { goos: linux,   goarch: arm64,    ext: '',   tags_src: others,  suffix: -musl, cgo: '1', cc_target: aarch64-linux-musl }
+          - { goos: linux,   goarch: '386',    ext: '',   tags_src: others,  suffix: '' }
+          - { goos: linux,   goarch: arm,      ext: '',   tags_src: others,  suffix: -v7, goarm: '7' }
+          - { goos: linux,   goarch: mipsle,   ext: '',   tags_src: others,  suffix: -softfloat, gomips: softfloat }
+          - { goos: linux,   goarch: mips64le, ext: '',   tags_src: others,  suffix: -softfloat, gomips: softfloat }
+          - { goos: linux,   goarch: riscv64,  ext: '',   tags_src: others,  suffix: '' }
+          - { goos: linux,   goarch: loong64,  ext: '',   tags_src: others,  suffix: '' }
           # macOS
           - { goos: darwin,  goarch: amd64,    ext: '',   tags_src: others,  suffix: '' }
           - { goos: darwin,  goarch: arm64,    ext: '',   tags_src: others,  suffix: '' }
@@ -254,7 +242,6 @@ jobs:
           GOAMD64:     ${{ matrix.goamd64 }}
           CC_TARGET:   ${{ matrix.cc_target }}
           TAGS_SRC:    ${{ matrix.tags_src }}
-          EBPF:        ${{ matrix.ebpf }}
           SUFFIX:      ${{ matrix.suffix }}
           EXT:         ${{ matrix.ext }}
           VERSION:     ${{ needs.prepare.outputs.version }}
@@ -278,15 +265,9 @@ jobs:
             LDFLAGS="${LDFLAGS} -linkmode=external -extldflags=-static"
           fi
           VARIANTS=("")
-          if [ "$EBPF" = "true" ]; then
-            VARIANTS+=("-ebpf")
-          fi
           mkdir -p dist
           for VARIANT in "${VARIANTS[@]}"; do
             TAGS="$BASE_TAGS"
-            if [ "$VARIANT" = "-ebpf" ]; then
-              TAGS="${TAGS},with_ebpf"
-            fi
             NAME="sing-box-${ARTIFACT_VERSION}-${GOOS}_${GOARCH}${SUFFIX}${VARIANT}"
             BIN="${NAME}${EXT}"
             echo "::group::Build $BIN"
@@ -351,13 +332,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { feature: easytier, tag: with_easytier, goos: windows, goarch: amd64, ext: .exe, tags_src: windows }
-          - { feature: easytier, tag: with_easytier, goos: windows, goarch: arm64, ext: .exe, tags_src: windows }
-          - { feature: easytier, tag: with_easytier, goos: linux,   goarch: amd64, ext: '',   tags_src: others }
-          - { feature: easytier, tag: with_easytier, goos: linux,   goarch: arm64, ext: '',   tags_src: others }
-          - { feature: easytier, tag: with_easytier, goos: darwin,  goarch: amd64, ext: '',   tags_src: others }
-          - { feature: easytier, tag: with_easytier, goos: darwin,  goarch: arm64, ext: '',   tags_src: others }
+        # 与官方 alpha15 同步后暂不构建实验变体：核心源码树按上游更新，
+        # with_easytier / with_ebpf 构建标签已不存在，恢复对应功能后再启用。
+        include: []
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -537,11 +514,8 @@ jobs:
           command -v pigz >/dev/null || sudo apt-get install -y --no-install-recommends pigz >/dev/null
           STRIP="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip"
           mkdir -p dist
-          for VARIANT in "" "-ebpf"; do
+          for VARIANT in ""; do
             EXTRA_TAGS=""
-            if [ "$VARIANT" = "-ebpf" ]; then
-              EXTRA_TAGS="with_ebpf"
-            fi
             echo "::group::build_libbox android/arm64${VARIANT}"
             go run ./cmd/internal/build_libbox -target android-bin -platform android/arm64 \
               -version "${VERSION}" -tags "${EXTRA_TAGS}"
@@ -579,7 +553,7 @@ jobs:
           }
           # 每个实验版独立编译：一个失败时继续编译其余的，最后让步骤失败。
           FAILED=()
-          for EXPERIMENT in "-easytier:with_easytier" "-ebpf-easytier:with_ebpf,with_easytier"; do
+          for EXPERIMENT in; do
             VARIANT="${EXPERIMENT%%:*}"
             echo "::group::build_libbox android/arm64${VARIANT}"
             # 子 shell 不能放在 if 条件里，否则其中的 set -e 不生效。
