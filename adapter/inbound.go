@@ -90,7 +90,6 @@ type InboundContext struct {
 	// cache
 
 	CacheIPs []netip.Addr
-	Domain   string
 
 	// Deprecated: implement in rule action
 	InboundDetour             string
