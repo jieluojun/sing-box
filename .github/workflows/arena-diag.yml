@@ -8,12 +8,13 @@ on:
 
 permissions:
   contents: read
-  issues: write
+  pull-requests: write
 
 jobs:
   diag:
     name: diag
     runs-on: ubuntu-24.04
+    if: github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v6
 
@@ -33,14 +34,12 @@ jobs:
           echo "exit=$status"
           head -50 /tmp/build.log
           {
-            echo "go build exit=$status"
-            echo "tags=$tags"
+            echo "diag build exit=\`$status\`"
             echo ""
             echo '```'
             head -c 50000 /tmp/build.log
             echo '```'
           } > /tmp/report.md
-          gh issue create --repo "$GITHUB_REPOSITORY" \
-            --title "diag build ${GITHUB_SHA:0:12} exit=$status" \
-            --body-file /tmp/report.md || true
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --repo "$GITHUB_REPOSITORY" --body-file /tmp/report.md || true
           exit 0
