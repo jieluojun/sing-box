@@ -30,7 +30,7 @@ type Store struct {
 	reservedCount int
 }
 
-func NewStore(ctx context.Context, logger logger.Logger, inet4Range netip.Prefix, inet6Range netip.Prefix) *Store {
+func NewStore(ctx context.Context, logger logger.Logger, inet4Range netip.Prefix, inet6Range netip.Prefix) (*Store, error) {
 	store := &Store{
 		ctx:        ctx,
 		logger:     logger,
@@ -43,7 +43,7 @@ func NewStore(ctx context.Context, logger logger.Logger, inet4Range netip.Prefix
 	if inet6Range.IsValid() {
 		store.inet6Last = broadcastAddress(inet6Range)
 	}
-	return store
+	return store, nil
 }
 
 func broadcastAddress(prefix netip.Prefix) netip.Addr {

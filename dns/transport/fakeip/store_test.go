@@ -13,7 +13,8 @@ import (
 func TestStoreResetClearsMemoryStorage(t *testing.T) {
 	t.Parallel()
 
-	store := NewStore(context.Background(), logger.NOP(), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("fc00::/18"))
+	store, err := NewStore(context.Background(), logger.NOP(), netip.MustParsePrefix("198.18.0.0/15"), netip.MustParsePrefix("fc00::/18"))
+	require.NoError(t, err)
 	require.NoError(t, store.Start())
 
 	address4, err := store.Create("a.example.com", false)

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/common/badtls"
-	"github.com/sagernet/sing-box/common/ptls"
 	"github.com/sagernet/sing-box/common/tlsspoof"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/option"
@@ -20,7 +19,7 @@ import (
 	aTLS "github.com/sagernet/sing/common/tls"
 )
 
-var errMissingServerName = E.New("missing server_name/certificate_server_name or insecure=true")
+var errMissingServerName = E.New("missing server_name or insecure=true")
 
 func parseTLSSpoofOptions(serverName string, options option.OutboundTLSOptions) (string, tlsspoof.Method, error) {
 	spoof, method, err := tlsspoof.ParseOptions(options.Spoof, options.SpoofMethod)
@@ -80,9 +79,6 @@ type ClientOptions struct {
 func NewClientWithOptions(options ClientOptions) (Config, error) {
 	if !options.Options.Enabled {
 		return nil, nil
-	}
-	if options.Options.PTLS != nil && options.Options.PTLS.Enabled {
-		return ptls.NewClient(options.Context, options.ServerAddress, options.Options)
 	}
 	if !options.KTLSCompatible {
 		if options.Options.KernelTx {

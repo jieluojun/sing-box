@@ -114,7 +114,7 @@ func (d *systemDevice) buildTunOptions() tun.Options {
 		Inet4Address:         inet4Addresses,
 		Inet6Address:         inet6Addresses,
 		MTU:                  d.options.MTU,
-		GSO:                  d.options.GSO,
+		GSO:                  true,
 		InterfaceScope:       true,
 		DNSMode:              tun.DNSModeDisabled,
 		InterfaceMonitor:     nil,
