@@ -111,17 +111,18 @@ func (s *HistoryStorage) StoreURLTestHistory(tag string, h *adapter.URLTestHisto
 }
 
 func (s *HistoryStorage) UpdateURLTestHistory(stored map[string]*adapter.URLTestHistory, deleted []string) {
-	s.access.Lock()
-	defer s.access.Unlock()
 	for _, tag := range deleted {
-		delete(s.delayHistory, tag)
+		s.delayHistory.Delete(tag)
 	}
-	maps.Copy(s.delayHistory, stored)
+	for tag, history := range stored {
+		s.delayHistory.Store(tag, history)
+	}
+	s.notifyUpdated()
 }
 
-func (s *HistoryStorage) notifyUpdated() {
-	for _, updateHook := range s.updateHooks {
-		updateHook.Emit(struct{}{})
+func (s *HistoryStorage) LoadUDPTestHistory(tag string) *adapter.UDPTestHistory {
+	if s == nil {
+		return nil
 	}
 	v, ok := s.udpHistory.Load(tag)
 	if !ok {

@@ -27,9 +27,9 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./cmd/sing-box > /tmp/build.log 2>&1
+          go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./... > /tmp/build.log 2>&1
           echo "build exit=$?"
-          head -40 /tmp/build.log
+          grep -E '^(#|[a-zA-Z0-9_./-]+\.go:[0-9]+:[0-9]+:)' /tmp/build.log | head -400
       - name: commit and push
         run: |
           if git diff --quiet -- go.mod go.sum test/go.mod test/go.sum; then
@@ -49,7 +49,7 @@ jobs:
           {
             echo "tidy/build finished"
             echo '```'
-            tail -30 /tmp/build.log 2>/dev/null || true
+            head -c 55000 /tmp/build.log 2>/dev/null || true
             echo '```'
           } > /tmp/report.md
           gh pr comment "${{ github.event.pull_request.number }}" --repo "$GITHUB_REPOSITORY" --body-file /tmp/report.md || true
