@@ -39,3 +39,27 @@ go list -m -f '{{.Version}}' github.com/sagernet/quic-go
 
 四个模块推送完成后，在本仓库执行 `go mod tidy`（会补齐 go.sum 缺失条目），
 再跑 `go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./cmd/sing-box`。
+
+## alpha.15 同步中的下游缺失项
+
+上游在 alpha.15 重写了 `common/tls`、`adapter`、`common/sniff`、`transport/device` 等包，
+以下 fork 测试依赖旧结构（uTLS fork 字段、`option.OutboundTLSOptions.ChromeParrot`），
+随上游更新一并移除，功能实现仍保留：
+
+- `common/tls/reality_extended_test.go`、`reality_handshake_test.go`、
+  `reality_server_clone_test.go`、`server_names_test.go`、`std_client_test.go`：
+  REALITY 自定义 KeyShare / MLDSA65 测试，需要 `metacubex/utls` 的
+  `ClassicalKeyShare`、`Mldsa65Key`、`DetectPostHandshakeRecordsLens` 等字段。
+- `common/tls/quic_chrome_parrot_test.go`、`quic_chrome_parrot_utls_test.go`：
+  QUIC ChromeParrot 握手测试，需要 `option.OutboundTLSOptions.ChromeParrot`。
+- `route/reference_test.go`、`route/rule_status_test.go`：上游把引用收集改成
+  `reference_rule.go` 的 `collectRuleReferences`，旧的 `appendDomainResolver`、
+  `referenceProviderTransports`、`enabledRuleOptions` 已不存在。
+- `common/dialer/default_parallel_network.go`：功能已并入上游 `default.go`
+  的 `DialParallelNetwork`，本仓库以 `parallel_network.go` 提供等价包级函数。
+- `.github/workflows/stale.yml`、`.github/go_windows_arm64_cpu_features.patch`、
+  `.github/patch_go_for_windows_arm64.sh`：上游已删除，同步跟随。
+
+`certificate_pin_sha256`（叶证书 SHA-256 固定）实现已随 `common/tls` 重写重新接入
+`std_client.go`、`system_client_engine.go`、`windows_client.go`、
+`apple_client_platform.go`，测试 `certificate_pin*_test.go` 保留。

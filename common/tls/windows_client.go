@@ -102,8 +102,8 @@ func (c *windowsClientConfig) ClientHandshake(ctx context.Context, conn net.Conn
 	if err != nil {
 		return nil, err
 	}
-	if len(c.certificateSHA256) > 0 || len(c.certificatePublicKeySHA256) > 0 {
-		err = VerifyPinnedCertificate(c.certificateSHA256, c.certificatePublicKeySHA256, rawCerts)
+	if len(c.certificateSHA256) > 0 || len(c.certificatePublicKeySHA256) > 0 || len(c.certificatePinSHA256) > 0 {
+		err = verifyCertificatePins(c.certificateSHA256, c.certificatePublicKeySHA256, c.certificatePinSHA256, c.serverName, c.timeFunc, rawCerts)
 		if err != nil {
 			return nil, err
 		}

@@ -25,6 +25,7 @@ type systemTLSConfig struct {
 	anchorOnly                 bool
 	certificateSHA256          [][]byte
 	certificatePublicKeySHA256 [][]byte
+	certificatePinSHA256       []byte
 	timeFunc                   func() time.Time
 	store                      adapter.CertificateStore
 }
@@ -72,6 +73,7 @@ func (c *systemTLSConfig) clone() systemTLSConfig {
 		anchorOnly:                 c.anchorOnly,
 		certificateSHA256:          append([][]byte(nil), c.certificateSHA256...),
 		certificatePublicKeySHA256: append([][]byte(nil), c.certificatePublicKeySHA256...),
+		certificatePinSHA256:       append([]byte(nil), c.certificatePinSHA256...),
 		timeFunc:                   c.timeFunc,
 		store:                      c.store,
 	}
@@ -95,16 +97,21 @@ func newSystemTLSConfig(ctx context.Context, serverAddress string, options optio
 	if options.HandshakeTimeout > 0 {
 		handshakeTimeout = options.HandshakeTimeout.Build()
 	}
+	certificatePin, err := parseCertificatePinSHA256(options)
+	if err != nil {
+		return systemTLSConfig{}, SystemTLSValidated{}, err
+	}
 	return systemTLSConfig{
 		serverName:                 serverName,
 		nextProtos:                 append([]string(nil), options.ALPN...),
 		handshakeTimeout:           handshakeTimeout,
 		minVersion:                 validated.MinVersion,
 		maxVersion:                 validated.MaxVersion,
-		insecure:                   options.Insecure || len(options.CertificateSHA256) > 0 || len(options.CertificatePublicKeySHA256) > 0,
+		insecure:                   options.Insecure || len(options.CertificateSHA256) > 0 || len(options.CertificatePublicKeySHA256) > 0 || len(certificatePin) > 0,
 		anchorOnly:                 validated.Exclusive,
 		certificateSHA256:          append([][]byte(nil), options.CertificateSHA256...),
 		certificatePublicKeySHA256: append([][]byte(nil), options.CertificatePublicKeySHA256...),
+		certificatePinSHA256:       certificatePin,
 		timeFunc:                   ntp.TimeFuncFromContext(ctx),
 		store:                      validated.Store,
 	}, validated, nil

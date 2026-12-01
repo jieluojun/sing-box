@@ -29,6 +29,7 @@ type STDClientConfig struct {
 	serverName            string
 	disableSNI            bool
 	verifyServerName      bool
+	certificatePinSHA256  []byte
 	handshakeTimeout      time.Duration
 	fragment              bool
 	fragmentFallbackDelay time.Duration
@@ -43,6 +44,29 @@ func (c *STDClientConfig) ServerName() string {
 
 func (c *STDClientConfig) SetServerName(serverName string) {
 	c.serverName = serverName
+	if len(c.certificatePinSHA256) > 0 {
+		c.config.ServerName = serverName
+		if c.disableSNI {
+			c.config.ServerName = ""
+		}
+		pin := c.certificatePinSHA256
+		timeFunc := c.config.Time
+		c.config.VerifyPeerCertificate = func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
+			certificates := make([]*x509.Certificate, 0, len(rawCerts))
+			for _, rawCert := range rawCerts {
+				certificate, err := x509.ParseCertificate(rawCert)
+				if err != nil {
+					return err
+				}
+				certificates = append(certificates, certificate)
+			}
+			if len(certificates) == 0 {
+				return E.New("certificate fingerprint mismatch")
+			}
+			return VerifyCertificatePinSHA256(pin, serverName, timeFunc, certificates)
+		}
+		return
+	}
 	if c.disableSNI {
 		c.config.ServerName = ""
 		if c.verifyServerName {
@@ -93,6 +117,7 @@ func (c *STDClientConfig) Clone() Config {
 		serverName:            c.serverName,
 		disableSNI:            c.disableSNI,
 		verifyServerName:      c.verifyServerName,
+		certificatePinSHA256:  append([]byte(nil), c.certificatePinSHA256...),
 		handshakeTimeout:      c.handshakeTimeout,
 		fragment:              c.fragment,
 		fragmentFallbackDelay: c.fragmentFallbackDelay,
@@ -232,12 +257,21 @@ func newSTDClient(ctx context.Context, logger logger.ContextLogger, serverAddres
 	if err != nil {
 		return nil, err
 	}
+	certificatePin, err := parseCertificatePinSHA256(options)
+	if err != nil {
+		return nil, err
+	}
+	if len(certificatePin) > 0 {
+		// The pin replaces chain verification; verify the leaf in SetServerName.
+		tlsConfig.InsecureSkipVerify = true
+	}
 	var config Config = &STDClientConfig{
 		ctx:                   ctx,
 		config:                &tlsConfig,
 		serverName:            serverName,
 		disableSNI:            options.DisableSNI,
 		verifyServerName:      options.DisableSNI && !options.Insecure,
+		certificatePinSHA256:  certificatePin,
 		handshakeTimeout:      handshakeTimeout,
 		fragment:              options.Fragment,
 		fragmentFallbackDelay: time.Duration(options.FragmentFallbackDelay),
