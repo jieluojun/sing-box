@@ -24,6 +24,15 @@ import (
 	aTLS "github.com/sagernet/sing/common/tls"
 )
 
+
+// isStreamLimitReached reports whether the error means the peer's stream limit
+// is reached, so a fresh connection should be dialed.
+// quic-go replaced http3.ErrNoMoreStreams with quic.StreamLimitReachedError.
+func isStreamLimitReached(err error) bool {
+	var streamLimitReached quic.StreamLimitReachedError
+	return errors.As(err, &streamLimitReached)
+}
+
 func init() {
 	NewHTTP3Client = newHTTP3Client
 }
@@ -184,7 +193,7 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
 			if err == nil {
 				return conn, stream, nil
 			}
-			if retry && errors.Is(err, http3.ErrNoMoreStreams) {
+			if retry && isStreamLimitReached(err) {
 				c.access.Lock()
 				if c.conn == conn {
 					c.conn = nil
