@@ -1,4 +1,4 @@
-//go:build badlinkname && goexperiment.jsonv2 && !go1.27
+//go:build badlinkname && goexperiment.jsonv2
 
 package oomkiller
 
@@ -7,8 +7,6 @@ import (
 	_ "unsafe"
 )
 
-// lookupArshalerCache exists in encoding/json/v2 as an experiment only; Go 1.27
-// renamed the internal cache, so this file is skipped there (see below).
 //go:linkname jsonArshalerCache encoding/json/v2.lookupArshalerCache
 var jsonArshalerCache sync.Map
 

@@ -27,7 +27,7 @@ jobs:
         continue-on-error: true
         run: |
           set +e
-          go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" ./... > /tmp/build.log 2>&1
+          go build -tags "$(cat release/DEFAULT_BUILD_TAGS_OTHERS)" -ldflags "$(cat release/LDFLAGS)" ./... > /tmp/build.log 2>&1
           echo "build exit=$?"
           grep -E '^(#|[a-zA-Z0-9_./-]+\.go:[0-9]+:[0-9]+:)' /tmp/build.log | head -400
       - name: commit and push
