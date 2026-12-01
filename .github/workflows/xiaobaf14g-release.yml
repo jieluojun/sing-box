@@ -549,6 +549,27 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
+      # 诊断摘要：artifact 与日志下载在本环境不可达，直接把编译错误
+      # 以一条 PR 评论的形式回传，便于通过 API 读取。
+      - name: Publish Android build diagnostics
+        if: failure() && steps.android_build.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          [ -f /tmp/build.log ] || exit 0
+          body="$(grep -aE 'cannot|undefined|unknown field|not enough|too many|invalid operation|no required module|missing go.sum|declared and not used|error:|FAIL|\.go:[0-9]+' /tmp/build.log \
+            | head -n 25 | tr -d '\r' | cut -c1-500)"
+          [ -n "${body}" ] || body="$(tail -n 40 /tmp/build.log | cut -c1-500)"
+          {
+            echo '```'
+            echo "${body}"
+            echo '```'
+          } > /tmp/body.md
+          gh pr comment 15 --repo "${GITHUB_REPOSITORY}" --body-file /tmp/body.md \
+            || gh api "repos/${GITHUB_REPOSITORY}/issues/15/comments" -F body=@/tmp/body.md \
+            || echo "diagnostics publish failed"
+
       - name: Build experimental variants via build_libbox
         id: experimental
         continue-on-error: true
