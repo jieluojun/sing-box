@@ -1,0 +1,38 @@
+name: arena diag2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  android:
+    name: diag android build_libbox
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: setup ndk
+        run: |
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-/usr/local/lib/android/sdk/ndk/27.2.12479018}" >> "$GITHUB_ENV"
+      - name: build
+        run: |
+          set +e
+          export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-/usr/local/lib/android/sdk/ndk/27.2.12479018}"
+          ls "$ANDROID_NDK_HOME" >/dev/null 2>&1 || echo "ndk missing at $ANDROID_NDK_HOME"
+          go run ./cmd/internal/build_libbox -target android-bin -platform android/arm64 -version "1.15.0-alpha.15" -tags "" > /tmp/a.log 2>&1
+          echo "exit=$?"
+          head -c 40000 /tmp/a.log
+          {
+            echo "android build_libbox exit"
+            echo '```'
+            head -c 45000 /tmp/a.log
+            echo '```'
+          } > /tmp/r.md
+          GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" gh pr comment 15 --repo "$GITHUB_REPOSITORY" --body-file /tmp/r.md || true
+          exit 0
