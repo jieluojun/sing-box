@@ -329,12 +329,14 @@ jobs:
     runs-on: ubuntu-latest
     needs: prepare
     continue-on-error: true
+    # 与官方 alpha15 同步后暂不构建实验变体：核心源码树按上游更新，
+    # with_easytier / with_ebpf 构建标签已不存在，恢复对应功能后再启用。
+    if: false
     strategy:
       fail-fast: false
       matrix:
-        # 与官方 alpha15 同步后暂不构建实验变体：核心源码树按上游更新，
-        # with_easytier / with_ebpf 构建标签已不存在，恢复对应功能后再启用。
-        include: []
+        include:
+          - { feature: easytier, tag: with_easytier, goos: linux, goarch: amd64, ext: '', tags_src: others }
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -553,7 +555,7 @@ jobs:
           }
           # 每个实验版独立编译：一个失败时继续编译其余的，最后让步骤失败。
           FAILED=()
-          for EXPERIMENT in; do
+          for EXPERIMENT in ""; do
             VARIANT="${EXPERIMENT%%:*}"
             echo "::group::build_libbox android/arm64${VARIANT}"
             # 子 shell 不能放在 if 条件里，否则其中的 set -e 不生效。
