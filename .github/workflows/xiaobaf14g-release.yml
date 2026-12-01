@@ -519,8 +519,14 @@ jobs:
           for VARIANT in ""; do
             EXTRA_TAGS=""
             echo "::group::build_libbox android/arm64${VARIANT}"
-            go run ./cmd/internal/build_libbox -target android-bin -platform android/arm64 \
-              -version "${VERSION}" -tags "${EXTRA_TAGS}"
+            if ! go run ./cmd/internal/build_libbox -target android-bin -platform android/arm64 \
+              -version "${VERSION}" -tags "${EXTRA_TAGS}" 2>&1 | tee /tmp/build.log; then
+              # 把真实编译错误回传到 check annotation，便于不依赖日志下载即可诊断
+              tail -c 4000 /tmp/build.log | tr '\n' '\r' | fold -w 900 | while IFS= read -r line; do
+                echo "::error::android/arm64 build: ${line}"
+              done
+              exit 1
+            fi
             echo "::endgroup::"
             # NDK strip 减体积（约 -30%）
             "$STRIP" --strip-all sing-box-android-arm64-v8a
