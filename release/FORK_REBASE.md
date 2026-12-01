@@ -50,6 +50,8 @@ go list -m -f '{{.Version}}' github.com/sagernet/quic-go
   `reality_server_clone_test.go`、`server_names_test.go`、`std_client_test.go`：
   REALITY 自定义 KeyShare / MLDSA65 测试，需要 `metacubex/utls` 的
   `ClassicalKeyShare`、`Mldsa65Key`、`DetectPostHandshakeRecordsLens` 等字段。
+- `common/tls/certificate_pin_utls_test.go`：pin 的 uTLS 组合用例，依赖旧
+  `UTLSClientConfig{}` 字面量字段布局，uTLS 实现本身仍保留 pin。
 - `common/tls/quic_chrome_parrot_test.go`、`quic_chrome_parrot_utls_test.go`：
   QUIC ChromeParrot 握手测试，需要 `option.OutboundTLSOptions.ChromeParrot`。
 - `route/reference_test.go`、`route/rule_status_test.go`：上游把引用收集改成
