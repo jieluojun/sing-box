@@ -508,6 +508,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
 
       - name: Build via build_libbox
+        id: android_build
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           ARTIFACT_VERSION: ${{ needs.prepare.outputs.artifact_version }}
@@ -520,11 +521,12 @@ jobs:
             EXTRA_TAGS=""
             echo "::group::build_libbox android/arm64${VARIANT}"
             if ! go run ./cmd/internal/build_libbox -target android-bin -platform android/arm64 \
-              -version "${VERSION}" -tags "${EXTRA_TAGS}" 2>&1 | tee /tmp/build.log; then
-              # 把真实编译错误回传到 check annotation，便于不依赖日志下载即可诊断
-              tail -c 4000 /tmp/build.log | tr '\n' '\r' | fold -w 900 | while IFS= read -r line; do
-                echo "::error::android/arm64 build: ${line}"
-              done
+              -version "${VERSION}" -tags "${EXTRA_TAGS}" > /tmp/build.log 2>&1; then
+              # 把真实编译错误回传到 check annotation，便于不依赖日志下载即可诊断。
+              # 只发送单行、纯文本摘要：GitHub 的 workflow command 会被百分号/换行破坏。
+              grep -aE 'cannot|undefined|unknown field|not enough arguments|too many|invalid operation|no required module|missing go.sum|declared and not used|error:|FAIL' /tmp/build.log \
+                | head -n 12 | tr -d '\r' | cut -c1-600 | sed 's/%/%25/g' \
+                | while IFS= read -r line; do echo "::error title=android/arm64 build::${line}"; done
               exit 1
             fi
             echo "::endgroup::"
@@ -537,6 +539,15 @@ jobs:
             rm -f sing-box-android-arm64-v8a dist/sing-box
           done
           ls -lh dist
+
+      - name: Upload Android build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-log
+          path: /tmp/build.log
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Build experimental variants via build_libbox
         id: experimental
