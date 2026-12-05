@@ -87,6 +87,8 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 			Adapter: endpoint.NewAdapter(C.TypeOpenVPNServer, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, nil),
 			router:  router,
 			logger:  logger,
+			system:  options.System,
+			network: service.FromContext[adapter.NetworkManager](ctx),
 		},
 		ctx:            ctx,
 		cancelLoop:     cancelLoop,
@@ -212,6 +214,7 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 	} else {
 		var listenConfig net.ListenConfig
 		var egressEnabled bool
+		var wildcardUDP bool
 		listenAddress := s.options.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1}))
 		if listenAddress.IsUnspecified() && s.options.BindInterface == "" && s.options.RoutingMark == 0 && s.options.NetNs == "" {
 			udpDialer, dialerErr := dialer.NewDefault(s.ctx, option.DialerOptions{
@@ -224,18 +227,36 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			if dialerErr != nil {
 				return dialerErr
 			}
-			listenConfig.Control, egressEnabled = udpDialer.UDPListenerControl()
+			// Register eBPF self-bypass after bind succeeds so bind errors cannot leak cookies.
+			listenConfig.Control, egressEnabled = udpDialer.UDPListenerBaseControl()
+			wildcardUDP = true
 		}
 		packetConn, err = s.listener.ListenUDPWithConfig(listenConfig)
 		if err == nil {
 			tuneOpenVPNUDPSocket(packetConn)
+			networkManager := service.FromContext[adapter.NetworkManager](s.ctx)
+			if wildcardUDP {
+				if err = dialer.RegisterEBPFSelfBypassPacketConn(networkManager, packetConn); err != nil {
+					_ = s.listener.Close()
+					return err
+				}
+				if udpConn, ok := packetConn.(*net.UDPConn); ok {
+					if rawConn, rawErr := udpConn.SyscallConn(); rawErr == nil {
+						if cleanup := dialer.EBPFSelfBypassCleanup(networkManager, rawConn); cleanup != nil {
+							scope.Add(func() error {
+								cleanup()
+								return nil
+							})
+						}
+					}
+				}
+			}
 			if egressEnabled {
 				udpConn := s.listener.UDPConn()
-				networkManager := service.FromContext[adapter.NetworkManager](s.ctx)
 				egressPool := tun.NewUDPEgressPool(tun.UDPEgressPoolOptions{
 					Logger:           s.logger,
 					Network:          M.NetworkFromNetAddr(N.NetworkUDP, listenAddress),
-					Control:          listenConfig.Control,
+					Control:          dialer.AppendEBPFSelfBypass(networkManager, listenConfig.Control),
 					InterfaceFinder:  networkManager.InterfaceFinder(),
 					InterfaceMonitor: networkManager.InterfaceMonitor(),
 					IsExempt: func() bool {
@@ -652,8 +673,10 @@ func (s *ServerEndpoint) readLoop(ctx context.Context) {
 		err = s.device.WriteInboundBuffers(packetBuffers)
 		buf.ReleaseMulti(packetBuffers)
 		if err != nil {
-			s.logger.Error(E.Cause(err, "write packet to device"))
-			return
+			if E.IsCanceled(err) || ctx.Err() != nil {
+				return
+			}
+			s.logger.Debug(E.Cause(err, "write packet to device"))
 		}
 	}
 }
@@ -687,7 +710,7 @@ func (s *ServerEndpoint) DetachReturn(returnPath tun.Return) error {
 }
 
 func (s *ServerEndpoint) JudgeFlow(network uint8, source netip.AddrPort, destination netip.AddrPort, firstPacket []byte) tun.FlowVerdict {
-	return judgeOpenVPNFlow(s.router, s.Tag(), s.Type(), s.localAddresses, network, source, destination, firstPacket)
+	return s.judgeFlow(s.ctx, s, s.localAddresses, network, source, destination, firstPacket)
 }
 
 func (s *ServerEndpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination M.Socksaddr, writer N.PacketWriter) {
