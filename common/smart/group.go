@@ -264,6 +264,15 @@ func (g *Group) Select(ctx *Context, candidates []Candidate, apply bool, now Mon
 		return streak >= failStreakExclude
 	}
 	sc.mask = pool.Derive(sc.nodes, aggregate, failing, apply, now, sc.mask)
+	if !slices.Contains(sc.mask, true) {
+		// The committed pool is rebuilt every poolRefresh only, while the view
+		// narrows per target through filterCandidates, so the two can share
+		// no node. Serve the whole view rather than an empty pool, which left
+		// nothing to choose and made Select index with the -1 sentinel.
+		for i := range sc.mask {
+			sc.mask[i] = true
+		}
+	}
 
 	// Full snapshots for pool members only.
 	sc.members = sc.members[:0]
