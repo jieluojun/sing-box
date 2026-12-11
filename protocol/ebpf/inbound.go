@@ -61,24 +61,25 @@ func RegisterInbound(registry *inbound.Registry) {
 }
 
 type inboundResources struct {
-	cgroupBackend          *commonEBPF.CgroupBackend
-	localRoutes            *commonEBPF.LocalRouteSet
-	selfBypass             *commonEBPF.SelfBypass
-	processTracker         processTrackerOwner
-	processTrackerRollback processTrackerOwner
-	processInfoCache       *processInfoCache
-	listeners              internalListenerSet
-	tcListeners            internalListenerSet
-	tcNamespace            *tcNamespace
-	tcNamespaceAccess      sync.RWMutex
-	udpNat                 *udpNATService
-	tcDataPlane            tcRuntime
-	tcDataPlaneAccess      sync.RWMutex
-	cgroupBackendAccess    sync.RWMutex
-	sharedRewrite          *sharedRewrite
-	sharedRewriteAccess    sync.RWMutex
-	udpClientTable         udpClientTable
-	udpReplySockets        udpReplySocketPool
+	cgroupBackend              *commonEBPF.CgroupBackend
+	localRoutes                *commonEBPF.LocalRouteSet
+	selfBypass                 *commonEBPF.SelfBypass
+	processTracker             processTrackerOwner
+	processTrackerRollback     processTrackerOwner
+	processInfoCache           *processInfoCache
+	listeners                  internalListenerSet
+	tcListeners                internalListenerSet
+	tcNamespace                *tcNamespace
+	tcNamespaceAccess          sync.RWMutex
+	udpNat                     *udpNATService
+	tcDataPlane                tcRuntime
+	pendingTCNetworkGeneration uint32
+	tcDataPlaneAccess          sync.RWMutex
+	cgroupBackendAccess        sync.RWMutex
+	sharedRewrite              *sharedRewrite
+	sharedRewriteAccess        sync.RWMutex
+	udpClientTable             udpClientTable
+	udpReplySockets            udpReplySocketPool
 }
 
 type inboundWorkers struct {
@@ -153,7 +154,6 @@ type Inbound struct {
 	ctx                       context.Context
 	router                    adapter.Router
 	logger                    log.ContextLogger
-	guardWarned               atomic.Bool
 	networkManager            adapter.NetworkManager
 	dataPlanes                dataPlanePlan
 	redirectIPv4Prefix        netip.Prefix
