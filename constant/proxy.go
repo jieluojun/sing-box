@@ -33,6 +33,8 @@ const (
 	TypeQUICX              = "quicx"
 	TypeNowhere            = "nowhere"
 	TypeNowhereEgress      = "nowhere-egress"
+	TypeIKEv2Client        = "ikev2-client"
+	TypeIKEv2Server        = "ikev2-server"
 	TypeOpenConnect        = "openconnect"
 	TypeOpenVPNClient      = "openvpn-client"
 	TypeOpenVPNServer      = "openvpn-server"
@@ -132,6 +134,10 @@ func ProxyDisplayName(proxyType string) string {
 		return "AnyTLS"
 	case TypeAnyX:
 		return "AnyX"
+	case TypeIKEv2Client:
+		return "IKEv2 Client"
+	case TypeIKEv2Server:
+		return "IKEv2 Server"
 	case TypeOpenConnect:
 		return "OpenConnect"
 	case TypeOpenVPNClient:
