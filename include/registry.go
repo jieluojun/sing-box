@@ -22,6 +22,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/protocol/anytls"
 	"github.com/sagernet/sing-box/protocol/anyx"
+	"github.com/sagernet/sing-box/protocol/mieru"
 	"github.com/sagernet/sing-box/protocol/block"
 	"github.com/sagernet/sing-box/protocol/bridge"
 	"github.com/sagernet/sing-box/protocol/cns"
@@ -81,6 +82,7 @@ func InboundRegistry() *inbound.Registry {
 	vless.RegisterInbound(registry)
 	anytls.RegisterInbound(registry)
 	anyx.RegisterInbound(registry)
+	mieru.RegisterInbound(registry)
 	nowhere.RegisterInbound(registry)
 	nowhere.RegisterEgressInbound(registry)
 
@@ -134,6 +136,7 @@ func OutboundRegistry() *outbound.Registry {
 	vless.RegisterOutbound(registry)
 	anytls.RegisterOutbound(registry)
 	anyx.RegisterOutbound(registry)
+	mieru.RegisterOutbound(registry)
 	nowhere.RegisterOutbound(registry)
 
 	registerQUICOutbounds(registry)
@@ -148,6 +151,7 @@ func EndpointRegistry() *endpoint.Registry {
 
 	registerWireGuardEndpoint(registry)
 	registerIKEv2Endpoints(registry)
+	registerSSTPEndpoints(registry)
 	registerOpenConnectEndpoint(registry)
 	registerOpenVPNEndpoints(registry)
 	masque.RegisterEndpoint(registry)
@@ -176,6 +180,7 @@ func DNSTransportRegistry() *dns.TransportRegistry {
 	registerTailscaleTransport(registry)
 	registerEasyTierTransport(registry)
 	registerIKEv2DNSTransport(registry)
+	registerSSTPDNSTransport(registry)
 	registerOpenConnectDNSTransport(registry)
 	registerOpenVPNDNSTransport(registry)
 
@@ -191,10 +196,9 @@ func ServiceRegistry() *service.Registry {
 
 	registerQUICServices(registry)
 	registerDERPService(registry)
-	registerCCMService(registry)
-	registerOCMService(registry)
 	registerOOMKillerService(registry)
 	registerUSBIPServices(registry)
+	registerStubForRemovedServices(registry)
 
 	return registry
 }
@@ -221,5 +225,14 @@ func registerStubForRemovedOutbounds(registry *outbound.Registry) {
 	})
 	outbound.Register[option.StubOptions](registry, C.TypeWireGuard, func(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.StubOptions) (adapter.Outbound, error) {
 		return nil, E.New("WireGuard outbound is deprecated in sing-box 1.11.0 and removed in sing-box 1.13.0, use WireGuard endpoint instead")
+	})
+}
+
+func registerStubForRemovedServices(registry *service.Registry) {
+	service.Register[option.StubOptions](registry, C.TypeCCM, func(ctx context.Context, logger log.ContextLogger, tag string, options option.StubOptions) (adapter.Service, error) {
+		return nil, E.New("CCM service is removed in sing-box 1.14.10")
+	})
+	service.Register[option.StubOptions](registry, C.TypeOCM, func(ctx context.Context, logger log.ContextLogger, tag string, options option.StubOptions) (adapter.Service, error) {
+		return nil, E.New("OCM service is removed in sing-box 1.14.10")
 	})
 }

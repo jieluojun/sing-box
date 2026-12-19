@@ -403,7 +403,7 @@ func (r *Router) wrapQUICSniffIdleCache(metadata adapter.InboundContext, onClose
 			destination = metadata.OriginDestination
 		}
 	}
-	result := quicSniffResult{host: metadata.SniffHost, hasECHExtension: metadata.SniffHasECHExtension}
+	result := quicSniffResult{host: metadata.SniffHost}
 	return func(err error) {
 		r.refreshQUICSniff(source, destination, result)
 		if onClose != nil {
@@ -781,14 +781,12 @@ func (r *Router) prepareMatchMetadata(ctx context.Context, metadata *adapter.Inb
 				Port: metadata.Destination.Port,
 			}
 			metadata.FakeIP = true
-			metadata.ECHPublicName = r.dns.LookupECHPublicName(domain)
 			r.logger.DebugContext(ctx, "found fakeip domain: ", domain)
 		}
 	} else if metadata.Domain == "" {
 		domain, loaded := r.dns.LookupReverseMapping(metadata.Destination.Addr)
 		if loaded {
 			metadata.Domain = domain
-			metadata.ECHPublicName = r.dns.LookupECHPublicName(domain)
 			r.logger.DebugContext(ctx, "found reverse mapped domain: ", metadata.Domain)
 		}
 	}
@@ -875,12 +873,9 @@ match:
 			if routeOptions.UDPTimeout > 0 {
 				metadata.UDPTimeout = routeOptions.UDPTimeout
 			}
-			if routeOptions.TLSFragment {
-				metadata.TLSFragment = true
+			if routeOptions.TLSFragment != "" {
+				metadata.TLSFragment = routeOptions.TLSFragment
 				metadata.TLSFragmentFallbackDelay = routeOptions.TLSFragmentFallbackDelay
-			}
-			if routeOptions.TLSRecordFragment {
-				metadata.TLSRecordFragment = true
 			}
 			if routeOptions.TLSSpoof != "" {
 				metadata.TLSSpoof = routeOptions.TLSSpoof
