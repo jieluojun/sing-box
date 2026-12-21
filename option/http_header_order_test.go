@@ -20,10 +20,10 @@ func TestHTTPOutboundHeaderSerialization(t *testing.T) {
 		{"empty headers", HTTPOutboundOptions{Headers: badoption.HTTPHeader{}}},
 		{"ordinary headers", HTTPOutboundOptions{Headers: badoption.HTTPHeader{"Host": {"example.com"}, "X-Test": {"one", "two"}}}},
 		{"lowercase with-at", HTTPOutboundOptions{Headers: badoption.HTTPHeader{"with-at": {"example.com"}, "A-Test": {"first"}}}},
-		{"http2 options", HTTPOutboundOptions{Version: 2, HTTP2Options: HTTP2Options{MaxConcurrentStreams: 19}, Headers: badoption.HTTPHeader{"With-At": {"example.com"}}}},
+		{"http2 options", HTTPOutboundOptions{Version: 2, HTTPClientTransportOptions: HTTPClientTransportOptions{HTTP2Options: HTTP2Options{MaxConcurrentStreams: 19}}, Headers: badoption.HTTPHeader{"With-At": {"example.com"}}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			before, err := badjson.MarshallObjects(_HTTPOutboundOptions(test.options), httpVersionVariant(test.options.Version, test.options.HTTP2Options, test.options.HTTP3Options))
+			before, err := badjson.MarshallObjects(_HTTPOutboundOptions(test.options), test.options.versionOptions(test.options.Version))
 			require.NoError(t, err)
 			after, err := test.options.MarshalJSON()
 			require.NoError(t, err)

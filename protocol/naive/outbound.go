@@ -18,6 +18,7 @@ import (
 	"github.com/sagernet/sing-box/common/dialer"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/dns"
+	"github.com/sagernet/sing-box/experimental/deprecated"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing/common"
@@ -79,6 +80,9 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	}
 	if len(options.TLS.CurvePreferences) > 0 {
 		return nil, E.New("curve_preferences is not supported on naive outbound")
+	}
+	if options.ConnectionRotationInterval != 0 {
+		return nil, E.New("connection_rotation_interval is not supported on naive outbound")
 	}
 	if len(options.TLS.ClientCertificate) > 0 || options.TLS.ClientCertificatePath != "" {
 		return nil, E.New("client_certificate is not supported on naive outbound")
@@ -204,6 +208,12 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	default:
 		return nil, E.New("unknown quic congestion control: ", options.QUICCongestionControl)
 	}
+	if legacyWindow := options.QUICSessionReceiveWindow; legacyWindow != nil { //nolint:staticcheck
+		deprecated.Report(ctx, deprecated.OptionNaiveQUICSessionReceiveWindow)
+		if options.QUIC && options.ConnectionReceiveWindow == nil {
+			options.ConnectionReceiveWindow = legacyWindow
+		}
+	}
 	client, err := cronet.NewNaiveClient(cronet.NaiveClientOptions{
 		Context:                  ctx,
 		Logger:                   logger,
@@ -213,7 +223,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		Password:                 options.Password,
 		InsecureConcurrency:      options.InsecureConcurrency,
 		ExtraHeaders:             extraHeaders,
-		ReceiveWindow:            options.ReceiveWindow.Value(),
+		ReceiveWindow:            options.StreamReceiveWindow.Value(),
 		TrustedRootCertificates:  trustedRootCertificates,
 		Dialer:                   outboundDialer,
 		DNSResolver:              dnsResolver,
@@ -222,7 +232,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		ECHQueryServerName:       echQueryServerName,
 		QUIC:                     options.QUIC,
 		QUICCongestionControl:    quicCongestionControl,
-		QUICSessionReceiveWindow: options.QUICSessionReceiveWindow.Value(),
+		QUICSessionReceiveWindow: options.ConnectionReceiveWindow.Value(),
 		PTLS:                     ptlsEnabled,
 		PTLSPSK:                  ptlsPSK,
 	})

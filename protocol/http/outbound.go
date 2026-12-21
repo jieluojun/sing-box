@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/netip"
+	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/outbound"
@@ -48,16 +49,17 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		version = 1
 	}
 	client, err := http.NewClientWithTLS(ctx, logger, outboundDialer, options.ServerOptions, common.PtrValueOrDefault(options.TLS), options.DomainResolver, http.ClientOptions{
-		Username:               options.Username,
-		Password:               options.Password,
-		Path:                   options.Path,
-		ConnectTargetOptions:   true,
-		DelHost:                options.DelHost,
-		Headers:                headers,
-		Version:                version,
-		DisableVersionFallback: options.DisableVersionFallback,
-		HTTP2Options:           options.HTTP2Options,
-		HTTP3Options:           options.HTTP3Options,
+		Username:                   options.Username,
+		Password:                   options.Password,
+		Path:                       options.Path,
+		ConnectTargetOptions:       true,
+		DelHost:                    options.DelHost,
+		Headers:                    headers,
+		Version:                    version,
+		DisableVersionFallback:     options.DisableVersionFallback,
+		ConnectionRotationInterval: time.Duration(options.ConnectionRotationInterval),
+		HTTP2Options:               options.HTTP2Options,
+		HTTP3Options:               options.HTTP3Options,
 	})
 	if err != nil {
 		return nil, err
