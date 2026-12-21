@@ -1303,6 +1303,8 @@
                         "quic",
                         "dns",
                         "stun",
+                        "wireguard",
+                        "tailscale-disco",
                         "bittorrent",
                         "dtls",
                         "ssh",
@@ -1320,6 +1322,8 @@
                           "quic",
                           "dns",
                           "stun",
+                          "wireguard",
+                          "tailscale-disco",
                           "bittorrent",
                           "dtls",
                           "ssh",
@@ -5452,6 +5456,9 @@
             "on_demand": {
               "type": "boolean"
             },
+            "connection_rotation_interval": {
+              "$ref": "#/$defs/Duration"
+            },
             "idle_timeout": {
               "$ref": "#/$defs/Duration"
             },
@@ -7738,6 +7745,9 @@
         "headers": {
           "$ref": "#/$defs/HTTPHeader"
         },
+        "connection_rotation_interval": {
+          "$ref": "#/$defs/Duration"
+        },
         "tls": {
           "$ref": "#/$defs/OutboundTLSOptions"
         },
@@ -7922,6 +7932,9 @@
             },
             "headers": {
               "$ref": "#/$defs/HTTPHeader"
+            },
+            "connection_rotation_interval": {
+              "$ref": "#/$defs/Duration"
             },
             "tls": {
               "$ref": "#/$defs/OutboundTLSOptions"
@@ -13356,6 +13369,8 @@
                     "quic",
                     "dns",
                     "stun",
+                    "wireguard",
+                    "tailscale-disco",
                     "bittorrent",
                     "dtls",
                     "ssh",
@@ -13373,6 +13388,8 @@
                       "quic",
                       "dns",
                       "stun",
+                      "wireguard",
+                      "tailscale-disco",
                       "bittorrent",
                       "dtls",
                       "ssh",
@@ -13999,6 +14016,8 @@
                     "quic",
                     "dns",
                     "stun",
+                    "wireguard",
+                    "tailscale-disco",
                     "bittorrent",
                     "dtls",
                     "ssh",
@@ -14016,6 +14035,8 @@
                       "quic",
                       "dns",
                       "stun",
+                      "wireguard",
+                      "tailscale-disco",
                       "bittorrent",
                       "dtls",
                       "ssh",
@@ -16162,6 +16183,9 @@
             "disable_version_fallback": {
               "type": "boolean"
             },
+            "connection_rotation_interval": {
+              "$ref": "#/$defs/Duration"
+            },
             "idle_timeout": {
               "$ref": "#/$defs/Duration"
             },
@@ -17203,6 +17227,20 @@
                 }
               ]
             },
+            "connection_receive_window": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "connection_rotation_interval": {
+              "$ref": "#/$defs/Duration"
+            },
             "udp_over_tcp": {
               "anyOf": [
                 {
@@ -17238,17 +17276,6 @@
                 "bbr2",
                 "cubic",
                 "reno"
-              ]
-            },
-            "quic_session_receive_window": {
-              "anyOf": [
-                {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                {
-                  "type": "string"
-                }
               ]
             },
             "tls": {
@@ -22751,6 +22778,8 @@
                         "quic",
                         "dns",
                         "stun",
+                        "wireguard",
+                        "tailscale-disco",
                         "bittorrent",
                         "dtls",
                         "ssh",
@@ -22768,6 +22797,8 @@
                           "quic",
                           "dns",
                           "stun",
+                          "wireguard",
+                          "tailscale-disco",
                           "bittorrent",
                           "dtls",
                           "ssh",
@@ -23539,6 +23570,8 @@
                     "quic",
                     "dns",
                     "stun",
+                    "wireguard",
+                    "tailscale-disco",
                     "bittorrent",
                     "dtls",
                     "ssh",
@@ -23556,6 +23589,8 @@
                       "quic",
                       "dns",
                       "stun",
+                      "wireguard",
+                      "tailscale-disco",
                       "bittorrent",
                       "dtls",
                       "ssh",
@@ -23590,6 +23625,9 @@
           "properties": {
             "action": {
               "const": "resolve"
+            },
+            "route_only": {
+              "type": "boolean"
             },
             "server": {
               "type": "string",
@@ -24215,6 +24253,9 @@
                         "headers": {
                           "$ref": "#/$defs/HTTPHeader"
                         },
+                        "connection_rotation_interval": {
+                          "$ref": "#/$defs/Duration"
+                        },
                         "tls": {
                           "$ref": "#/$defs/OutboundTLSOptions"
                         },
@@ -24408,6 +24449,9 @@
                           },
                           "headers": {
                             "$ref": "#/$defs/HTTPHeader"
+                          },
+                          "connection_rotation_interval": {
+                            "$ref": "#/$defs/Duration"
                           },
                           "tls": {
                             "$ref": "#/$defs/OutboundTLSOptions"

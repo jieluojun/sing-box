@@ -102,8 +102,7 @@ type _HTTPOutboundOptions struct {
 	Network                NetworkList          `json:"network,omitempty"`
 	Version                int                  `json:"version,omitempty" enum:"0,1,2,3"`
 	DisableVersionFallback bool                 `json:"disable_version_fallback,omitempty"`
-	HTTP2Options           HTTP2Options         `json:"-"`
-	HTTP3Options           QUICOptions          `json:"-"`
+	HTTPClientTransportOptions
 }
 
 type HTTPOutboundOptions _HTTPOutboundOptions
@@ -137,7 +136,7 @@ func (o HTTPOutboundOptions) MarshalJSON() ([]byte, error) {
 		_HTTPOutboundOptions
 		Headers orderedHTTPOutboundHeaders `json:"headers,omitempty"`
 	}{_HTTPOutboundOptions: _HTTPOutboundOptions(o), Headers: orderedHTTPOutboundHeaders(o.Headers)}
-	return badjson.MarshallObjects(options, httpVersionVariant(o.Version, o.HTTP2Options, o.HTTP3Options))
+	return badjson.MarshallObjects(options, o.versionOptions(o.Version))
 }
 
 func (o *HTTPOutboundOptions) UnmarshalJSONContext(ctx context.Context, content []byte) error {
@@ -145,7 +144,7 @@ func (o *HTTPOutboundOptions) UnmarshalJSONContext(ctx context.Context, content 
 	if err != nil {
 		return err
 	}
-	return unmarshalHTTPVersionOptions(ctx, content, (*_HTTPOutboundOptions)(o), o.Version, &o.HTTP2Options, &o.HTTP3Options)
+	return o.unmarshalVersionOptions(ctx, content, (*_HTTPOutboundOptions)(o), o.Version)
 }
 
 func (o HTTPOutboundOptions) DescribeSchema(builder schema.Builder) (*schema.Node, error) {
