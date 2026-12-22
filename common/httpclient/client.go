@@ -64,7 +64,7 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 			detour:          options.Detour,
 			domainResolver:  domainResolver,
 			defaultOutbound: options.DefaultOutbound,
-			factory: func(resourceDownload bool, fallback *versionFallback) (innerTransport, error) {
+			factory: func(_ *versionFallback, resourceDownload bool) (innerTransport, error) {
 				return newAppleTransport(ctx, logger, resourceDownloadDialer(rawDialer, resourceDownload), options)
 			},
 		}, nil
@@ -97,11 +97,11 @@ func NewTransport(ctx context.Context, logger logger.ContextLogger, tag string, 
 		detour:           options.Detour,
 		domainResolver:   domainResolver,
 		defaultOutbound:  options.DefaultOutbound,
-		factory: func(resourceDownload bool, fallback *versionFallback) (innerTransport, error) {
+		factory: func(fallback *versionFallback, resourceDownload bool) (innerTransport, error) {
 			return newTransport(resourceDownloadDialer(rawDialer, resourceDownload), baseTLSConfig, options, fallback)
 		},
 	}
-	err = managedTransport.rebuild(managedTransport.epochSlot(false), nil, false)
+	err = managedTransport.rebuild(&managedTransport.epoch, false, nil)
 	if err != nil {
 		return nil, err
 	}
