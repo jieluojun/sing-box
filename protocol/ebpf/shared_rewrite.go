@@ -90,6 +90,7 @@ func (s *sharedRewrite) Start(interfaceNames []string, hostAddresses []netip.Add
 		return E.Errors(err, s.closeListeners())
 	}
 	s.inbound.guardKernelState(ebpfguard.ReconcileTC())
+	s.inbound.guardKernelState(ebpfguard.ReconcileLocalnet())
 	dataPlane := newSharedKernelRuntime(s.kernelRuntimeHooks(), s.tcPriority)
 	s.setDataPlane(dataPlane)
 	if err := dataPlane.Reconcile(interfaceNames, hostAddresses); err != nil {
@@ -123,17 +124,13 @@ func (s *sharedRewrite) prepareBackend() (*ECommon.SharedPacketRewriteBackend, e
 	if err != nil {
 		return nil, err
 	}
-	s.inbound.bypassRuleSetAccess.Lock()
-	initialPolicy, policyErr := s.inbound.combineDestinationDecisions(
-		s.inbound.sharedInitialDestinations,
-		s.inbound.sharedBypassRules.policy,
-	)
-	if policyErr == nil {
+	// This runs inside the runtime's reconcile, under the lock the policy
+	// refresh takes while it holds bypassRuleSetAccess: taking that lock here
+	// would deadlock with a rule-set or DNS-driven refresh.
+	initialPolicy, err := s.inbound.sharedStartingPolicy()
+	if err == nil {
 		_, err = backend.UpdateDestinationDecisions(initialPolicy)
-	} else {
-		err = policyErr
 	}
-	s.inbound.bypassRuleSetAccess.Unlock()
 	if err != nil {
 		return nil, E.Errors(err, backend.Close())
 	}

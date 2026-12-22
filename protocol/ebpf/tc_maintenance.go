@@ -7,6 +7,7 @@ import (
 	"time"
 
 	commonEBPF "github.com/MiChongs/sing-ebpf"
+	ebpfRuntime "github.com/MiChongs/sing-ebpf/runtime"
 )
 
 const (
@@ -16,7 +17,36 @@ const (
 	tcAssignmentPressureEnterPercent = 70
 	tcAssignmentPressureExitPercent  = 50
 	tcAssignmentPressureExitRounds   = 3
+	// tcReturnReleaseMinInterval batches released return routes so a burst of
+	// short connections costs one pass per interval, not one per connection.
+	// With a quarter of the map released and waiting, passes are cheap next to
+	// the connections that filled it, and the shorter interval keeps them from
+	// filling the rest.
+	tcReturnReleaseMinInterval      = time.Second
+	tcReturnReleaseBusyInterval     = 250 * time.Millisecond
+	tcReturnReleaseBusyDenominator  = 4
+	tcAssignmentMaintenanceCooldown = 2 * time.Second
 )
+
+// tcAssignmentMaintenanceSchedule looks again two seconds after a pass that
+// found nothing released, the grace of a released return route. A burst of
+// short connections is well under way by then: with the longer cooldown of the
+// other maps it filled the map first, and new connections stalled until the
+// next pass.
+func tcAssignmentMaintenanceSchedule() ebpfRuntime.MaintenanceSchedule {
+	schedule := dataPlaneMaintenanceSchedule
+	schedule.Cooldown = tcAssignmentMaintenanceCooldown
+	return schedule
+}
+
+// tcReturnReleaseInterval is the least time to the next pass over released
+// return routes.
+func tcReturnReleaseInterval(pending, capacity uint32) time.Duration {
+	if capacity != 0 && pending >= capacity/tcReturnReleaseBusyDenominator {
+		return tcReturnReleaseBusyInterval
+	}
+	return tcReturnReleaseMinInterval
+}
 
 // tcAssignmentClockBase gives per-flow assignment caches a monotonic time base.
 var tcAssignmentClockBase = time.Now()
@@ -25,8 +55,15 @@ func (i *Inbound) maintainTCAssignments(job *maintenanceJob) {
 	if !job.Ready(time.Now()) {
 		return
 	}
-	complete, err := i.sweepTCAssignmentMaintenance()
-	job.Finish(time.Now(), complete, i.tcAssignmentSweepPressure.Load(), err)
+	complete, releaseDue, err := i.sweepTCAssignmentMaintenance()
+	now := time.Now()
+	job.Finish(now, complete, i.tcAssignmentSweepPressure.Load(), err)
+	if err == nil && complete && releaseDue > 0 {
+		// Released return routes become reclaimable after a short grace. Run
+		// then rather than after the full cooldown, or short-lived flows keep
+		// their records long enough to fill the map.
+		job.Schedule(now.Add(releaseDue))
+	}
 }
 
 // startTCAssignmentJanitor owns the TC assignment side of the same bounded
@@ -75,7 +112,7 @@ func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct
 	defer close(done)
 	ticker := time.NewTicker(dataPlaneMaintenanceSchedule.Watchdog)
 	defer ticker.Stop()
-	job := newMaintenanceJob(dataPlaneMaintenanceSchedule)
+	job := newMaintenanceJob(tcAssignmentMaintenanceSchedule())
 	for {
 		// Leave one wake queued during a cooldown/continuation instead of
 		// waking this goroutine and resetting its timer for every UDP packet.
@@ -99,10 +136,10 @@ func (i *Inbound) runTCAssignmentJanitor(ctx context.Context, done chan<- struct
 // sweepTCAssignmentMaintenance is shared by the standalone TC janitor and the
 // shared packet-rewrite maintenance worker. It keeps pressure hysteresis in
 // the inbound so both paths expose identical state and cleanup behavior.
-func (i *Inbound) sweepTCAssignmentMaintenance() (bool, error) {
+func (i *Inbound) sweepTCAssignmentMaintenance() (bool, time.Duration, error) {
 	backend := i.tcBackend()
 	if backend == nil || backend.IsClosed() {
-		return true, nil
+		return true, 0, nil
 	}
 	maxIdle := tcAssignmentNormalMaxIdle
 	if i.tcAssignmentSweepPressure.Load() {
@@ -112,10 +149,14 @@ func (i *Inbound) sweepTCAssignmentMaintenance() (bool, error) {
 	i.recordTCAssignmentSweep(result)
 	if err != nil {
 		i.interfaceWarnings.reconcile.warn(i.logger, "sweep TC eBPF assignments: ", err)
-		return true, err
+		return true, 0, err
+	}
+	var releaseDue time.Duration
+	if result.ReleasedPending != 0 {
+		releaseDue = max(result.ReleasedDue, tcReturnReleaseInterval(result.ReleasedPending, result.Usage.Capacity))
 	}
 	if !result.Complete || !result.UsageKnown || !result.ReturnUsageKnown {
-		return false, nil
+		return false, releaseDue, nil
 	}
 	// Both maps share the worker, but a nearly-full return map must not be
 	// hidden behind a mostly-empty assignment map after TCP accepts.
@@ -142,7 +183,7 @@ func (i *Inbound) sweepTCAssignmentMaintenance() (bool, error) {
 			"capacity": pressureUsage.Capacity,
 		}))
 	}
-	return true, nil
+	return true, releaseDue, nil
 }
 
 func updateTCAssignmentPressure(active bool, belowExitRounds uint32, usage commonEBPF.MapUsage) (bool, uint32, bool, bool) {

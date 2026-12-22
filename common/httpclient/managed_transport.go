@@ -24,11 +24,10 @@ var _ adapter.HTTPTransport = (*ManagedTransport)(nil)
 type ManagedTransport struct {
 	epoch atomic.Pointer[transportEpoch]
 	// Keep resource downloads out of ordinary request connection pools.
-	downloadEpoch atomic.Pointer[transportEpoch]
-	rebuildAccess sync.Mutex
-	factory       func(resourceDownload bool, fallback *versionFallback) (innerTransport, error)
-	allowFallback bool
-	// rotationInterval recycles pooled connections on a fixed schedule.
+	downloadEpoch    atomic.Pointer[transportEpoch]
+	rebuildAccess    sync.Mutex
+	factory          func(fallback *versionFallback, resourceDownload bool) (innerTransport, error)
+	allowFallback    bool
 	rotationInterval time.Duration
 	cheapRebuild     bool
 
@@ -88,7 +87,7 @@ func (t *ManagedTransport) epochSlot(resourceDownload bool) *atomic.Pointer[tran
 	return &t.epoch
 }
 
-func (t *ManagedTransport) rebuild(slot *atomic.Pointer[transportEpoch], previous *transportEpoch, resourceDownload bool) error {
+func (t *ManagedTransport) rebuild(slot *atomic.Pointer[transportEpoch], resourceDownload bool, previous *transportEpoch) error {
 	t.rebuildAccess.Lock()
 	defer t.rebuildAccess.Unlock()
 	if slot.Load() != previous {
@@ -101,7 +100,7 @@ func (t *ManagedTransport) rebuild(slot *atomic.Pointer[transportEpoch], previou
 		next.fallback = &versionFallback{}
 	}
 	var err error
-	next.transport, err = t.factory(resourceDownload, next.fallback)
+	next.transport, err = t.factory(next.fallback, resourceDownload)
 	if err != nil {
 		return err
 	}
@@ -115,13 +114,14 @@ func (t *ManagedTransport) rebuild(slot *atomic.Pointer[transportEpoch], previou
 	return nil
 }
 
-func (t *ManagedTransport) acquireEpoch(request *http.Request, resourceDownload bool) (*transportEpoch, error) {
+func (t *ManagedTransport) acquireEpoch(request *http.Request) (*transportEpoch, error) {
+	resourceDownload := interrupt.IsResourceDownloadFromContext(request.Context())
 	slot := t.epochSlot(resourceDownload)
 	rotate := t.rotationInterval > 0 && request.URL.Scheme == "https" && !requestRequiresHTTP1(request)
 	for {
 		epoch := slot.Load()
 		if epoch == nil || rotate && epoch.expired(t.rotationInterval) {
-			err := t.rebuild(slot, epoch, resourceDownload)
+			err := t.rebuild(slot, resourceDownload, epoch)
 			if err != nil {
 				return nil, err
 			}
@@ -152,7 +152,7 @@ func (t *ManagedTransport) retireEpoch(epoch *transportEpoch) {
 }
 
 func (t *ManagedTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	epoch, err := t.acquireEpoch(request, interrupt.IsResourceDownloadFromContext(request.Context()))
+	epoch, err := t.acquireEpoch(request)
 	if err != nil {
 		return nil, E.Cause(err, "rebuild http transport")
 	}
@@ -196,7 +196,7 @@ func (t *ManagedTransport) Reset() {
 func (t *ManagedTransport) resetEpoch(slot *atomic.Pointer[transportEpoch], resourceDownload bool) {
 	oldEpoch := slot.Swap(nil)
 	if t.cheapRebuild && (!resourceDownload || oldEpoch != nil) {
-		_ = t.rebuild(slot, nil, resourceDownload)
+		_ = t.rebuild(slot, resourceDownload, nil)
 	}
 	t.retireEpoch(oldEpoch)
 }
