@@ -313,16 +313,20 @@ jobs:
 
       # pigz 并行压缩并保留 -9 最高压缩率；归档内核统一命名为 sing-box（Windows 为 sing-box.exe）。
       - name: Pack with tar.gz
+        # 这里只能用 TARGET_* 命名：步骤内会 go run ./cmd/internal/stage_wintun，
+        # 若导出 GOOS/GOARCH 交叉编译变量，go 会为目标平台产出 runner 无法执行的
+        # 二进制（Windows 目标在 Linux runner 上必然失败），与 Makefile 里
+        # STAGE_WINTUN 显式钉住 GOHOSTOS/GOHOSTARCH 是同一个原因。
         env:
-          GOOS:   ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
+          TARGET_GOOS:   ${{ matrix.goos }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
           command -v pigz >/dev/null || sudo apt-get install -y --no-install-recommends pigz >/dev/null
           extra=()
-          if [[ "$GOOS" == windows ]]; then
+          if [[ "$TARGET_GOOS" == windows ]]; then
             # Windows 版随包附带 wintun.dll，使用 TUN 时无需用户手动放置驱动。
-            go run ./cmd/internal/stage_wintun "$GOARCH" dist
+            go run ./cmd/internal/stage_wintun "$TARGET_GOARCH" dist
             extra=(wintun.dll licenses/wintun.txt)
           fi
           cd dist
@@ -437,25 +441,26 @@ jobs:
           ls -lh "dist/$BIN"
 
       - name: Pack with tar.gz
+        # 同 desktop：pack 步骤里要 go run host 工具，不能导出 GOOS/GOARCH。
         env:
-          GOOS:    ${{ matrix.goos }}
-          GOARCH:  ${{ matrix.goarch }}
-          FEATURE: ${{ matrix.feature }}
+          TARGET_GOOS:   ${{ matrix.goos }}
+          TARGET_GOARCH: ${{ matrix.goarch }}
+          FEATURE:       ${{ matrix.feature }}
         run: |
           set -euo pipefail
           command -v pigz >/dev/null || sudo apt-get install -y --no-install-recommends pigz >/dev/null
           extra=()
-          if [[ "$GOOS" == windows ]]; then
-            # Windows 版随包附带 wintun.dll，使用 TUN 时无需用户手动放置驱动。
-            go run ./cmd/internal/stage_wintun "$GOARCH" dist
+          if [[ "$TARGET_GOOS" == windows ]]; then
+            go run ./cmd/internal/stage_wintun "$TARGET_GOARCH" dist
             extra=(wintun.dll licenses/wintun.txt)
           fi
           if [[ "$FEATURE" == naive ]]; then
-            module="github.com/sagernet/cronet-go/lib/${GOOS}_${GOARCH}"
+            # naive 内核动态加载 libcronet，随包附带 go.mod 固定版本的原生库与许可证。
+            module="github.com/sagernet/cronet-go/lib/${TARGET_GOOS}_${TARGET_GOARCH}"
             go mod download "$module"
             libdir=$(go list -mod=readonly -m -f '{{.Dir}}' "$module")
             library=libcronet.so
-            if [[ "$GOOS" == windows ]]; then library=libcronet.dll; fi
+            if [[ "$TARGET_GOOS" == windows ]]; then library=libcronet.dll; fi
             mkdir -p dist/licenses
             cp "$libdir/$library" dist/
             cp "$libdir/LICENSE" dist/licenses/cronet.txt
