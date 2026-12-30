@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
+	dnsTransport "github.com/sagernet/sing-box/dns/transport"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/service/oomkiller"
@@ -64,6 +65,7 @@ type ClientEndpoint struct {
 	terminalError  string
 
 	innerDNSQueryOptions adapter.DNSQueryOptions
+	innerDNS             *dnsTransport.EndpointResolver
 	tcpConcurrent        dialer.TCPConcurrentPolicy
 }
 
@@ -79,11 +81,20 @@ type clientState struct {
 }
 
 func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.OpenVPNClientEndpointOptions) (adapter.Endpoint, error) {
+	if options.InnerDomainResolver != nil && len(options.InnerDNSServers) > 0 {
+		return nil, E.New("inner_domain_resolver and inner_dns_servers are mutually exclusive")
+	}
 	innerDNSQueryOptions, err := dialer.NewInnerDNSQueryOptions(ctx, options.InnerDomainResolver)
 	if err != nil {
 		return nil, E.Cause(err, "inner domain resolver")
 	}
 	loopContext, cancelLoop := context.WithCancel(ctx)
+	success := false
+	defer func() {
+		if !success {
+			cancelLoop()
+		}
+	}()
 	clientEndpoint := &ClientEndpoint{
 		endpointBase: endpointBase{
 			Adapter: endpoint.NewAdapterWithDialerOptions(C.TypeOpenVPNClient, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
@@ -96,18 +107,18 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		loopContext:   loopContext,
 		cancelLoop:    cancelLoop,
 		dnsRouter:     service.FromContext[adapter.DNSRouter](ctx),
-		statusUpdated: make(chan struct{}),
 		onDemand:      options.OnDemand,
+		statusUpdated: make(chan struct{}),
 	}
 	clientEndpoint.tcpConcurrent = dialer.NewTCPConcurrentPolicy(ctx, options.TCPConcurrent)
 	clientEndpoint.innerDNSQueryOptions = innerDNSQueryOptions
-	success := false
-	defer func() {
-		if success {
-			return
+	if len(options.InnerDNSServers) > 0 {
+		clientEndpoint.innerDNS, err = dnsTransport.NewEndpointResolver(logger, clientEndpoint, options.InnerDNSServers)
+		if err != nil {
+			return nil, err
 		}
-		cancelLoop()
-	}()
+		clientEndpoint.innerDNSQueryOptions.Transport = clientEndpoint.innerDNS
+	}
 	clientOptions, err := clientEndpoint.buildClientOptions(options)
 	if err != nil {
 		return nil, err
@@ -520,7 +531,13 @@ func (c *ClientEndpoint) transportDialContextWithAddressIndex(ctx context.Contex
 		tuneOpenVPNUDPSocket(connection)
 	}
 	c.stateAccess.Lock()
+	if ctx.Err() != nil {
+		c.stateAccess.Unlock()
+		_ = connection.Close()
+		return nil, ctx.Err()
+	}
 	c.updateState(func(state *clientState) {
+		state.tunnelConfigured = false
 		state.tunnelInfo.Server = address
 		state.tunnelInfo.Network = N.NetworkName(network)
 	})
@@ -531,6 +548,10 @@ func (c *ClientEndpoint) transportDialContextWithAddressIndex(ctx context.Contex
 func (c *ClientEndpoint) handleTunnelConfiguration(event ovpn.TunnelConfigurationEvent) error {
 	defer c.notifyStatusUpdated()
 	c.stateAccess.Lock()
+	if !c.client.Ready() {
+		c.stateAccess.Unlock()
+		return nil
+	}
 	configuration := configurationFromClientEvent(event, c.logger)
 	c.updateState(func(state *clientState) {
 		state.tunnelConfigured = false
@@ -567,6 +588,13 @@ func (c *ClientEndpoint) handleTunnelConfiguration(event ovpn.TunnelConfiguratio
 		})
 		preferredDomains = append(preferredDomains, servers[0].ResolveDomains...)
 	}
+	if !c.client.Ready() {
+		c.stateAccess.Unlock()
+		return nil
+	}
+	if c.dnsTransport != nil {
+		c.dnsTransport.onReconfiguration(configuration)
+	}
 	c.updateState(func(state *clientState) {
 		state.tunnelConfigured = true
 		state.localAddresses = configuration.Address
@@ -583,11 +611,7 @@ func (c *ClientEndpoint) handleTunnelConfiguration(event ovpn.TunnelConfiguratio
 			state.tunnelInfo.ConnectedSince = time.Now()
 		}
 	})
-	dnsTransport := c.dnsTransport
 	c.stateAccess.Unlock()
-	if dnsTransport != nil {
-		dnsTransport.onReconfiguration(configuration)
-	}
 	return nil
 }
 
@@ -620,6 +644,11 @@ func (c *ClientEndpoint) uninstallDNSTransport(dnsTransport *DNSTransport) {
 }
 
 func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if c.innerDNS != nil {
+		if err := c.innerDNS.Start(stage, scope); err != nil {
+			return err
+		}
+	}
 	switch stage {
 	case adapter.StartStateInitialize:
 		scope.Add(func() error {
@@ -645,6 +674,9 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			loopGroup.Wait()
 			return nil
 		})
+		if c.onDemand {
+			c.SetKeepIdleConnections(false)
+		}
 		err := c.client.Start()
 		if err != nil {
 			return err
@@ -667,7 +699,7 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			c.readLoop(scope.Context())
 		})
 		loopGroup.Go(func() {
-			c.watchChallenges(scope.Context())
+			c.watchClient(scope.Context())
 		})
 	}
 	return nil
@@ -681,11 +713,9 @@ func (c *ClientEndpoint) readLoop(ctx context.Context) {
 				return
 			}
 			c.logger.Error(E.Cause(err, "client terminated"))
-			c.setTerminalError(err)
 			return
 		}
 		err = c.device.WriteInboundBuffers(packetBuffers)
-		buf.ReleaseMulti(packetBuffers)
 		if err != nil {
 			if E.IsCanceled(err) || ctx.Err() != nil {
 				return
@@ -696,6 +726,9 @@ func (c *ClientEndpoint) readLoop(ctx context.Context) {
 }
 
 func (c *ClientEndpoint) InterfaceUpdated(ctx context.Context) {
+	if c.innerDNS != nil {
+		c.innerDNS.Reset()
+	}
 	c.client.RestartSession()
 }
 
@@ -704,6 +737,9 @@ func (c *ClientEndpoint) OnDemand() bool {
 }
 
 func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
+	if !keep && c.innerDNS != nil {
+		c.innerDNS.Reset()
+	}
 	if keep {
 		c.client.Resume()
 	} else {
@@ -712,34 +748,34 @@ func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
 }
 
 func (c *ClientEndpoint) waitReady(ctx context.Context) error {
-	if !c.onDemand {
-		if !c.ready() || !c.client.Ready() {
-			return E.New("endpoint is not ready yet")
-		}
-		return nil
-	}
-	c.client.Resume()
-	waitCtx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
-	defer cancel()
-	err := c.client.WaitReady(waitCtx)
-	if err != nil {
-		return err
-	}
+	var timeout <-chan time.Time
 	for {
-		c.statusAccess.Lock()
-		statusUpdated := c.statusUpdated
-		terminalError := c.terminalError
-		c.statusAccess.Unlock()
-		if terminalError != "" {
-			return E.New(terminalError)
+		updated := c.StatusUpdated()
+		status := c.client.Status()
+		if status.Suspended {
+			return endpoint.ErrSuspended
 		}
-		if c.ready() {
+		if status.Ready && c.ready() {
 			return nil
 		}
+		if status.TerminalError != nil {
+			return status.TerminalError
+		}
+		if c.client.PendingChallenge() != nil {
+			return endpoint.ErrLoginRequired
+		}
+		if !c.onDemand {
+			return endpoint.ErrNotReady
+		}
+		if timeout == nil {
+			timeout = time.After(C.TCPTimeout)
+		}
 		select {
-		case <-waitCtx.Done():
-			return waitCtx.Err()
-		case <-statusUpdated:
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout:
+			return context.DeadlineExceeded
+		case <-updated:
 		}
 	}
 }
@@ -786,12 +822,9 @@ func (c *ClientEndpoint) ready() bool {
 }
 
 func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
-	if c.onDemand {
-		c.client.Resume()
-	}
 	state := c.state.Load()
 	if !state.started || !state.tunnelConfigured {
-		return E.New("endpoint is not ready yet")
+		return endpoint.ErrNotReady
 	}
 	if state.blockIPv6 {
 		outboundPackets := packets[:0]
@@ -805,21 +838,14 @@ func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
 			return nil
 		}
 	}
-	packetBuffers := make([]*buf.Buffer, len(packets))
-	for i, packet := range packets {
-		packetBuffers[i] = buf.As(packet)
-	}
-	err := c.client.WriteDataPacketBuffers(packetBuffers)
+	err := c.client.WriteDataPackets(packets)
 	if E.IsMulti(err, ovpn.ErrDataChannelNotReady) {
-		return E.New("endpoint is not ready yet")
+		return endpoint.ErrNotReady
 	}
 	return err
 }
 
 func (c *ClientEndpoint) writePacketBuffers(packetBuffers []*buf.Buffer) error {
-	if c.onDemand {
-		c.client.Resume()
-	}
 	state := c.state.Load()
 	if !state.started || !state.tunnelConfigured {
 		buf.ReleaseMulti(packetBuffers)

@@ -2,6 +2,15 @@
 title: Naive
 ---
 
+<Callout type="info" title="Changes in sing-box 1.15.0">
+
+- ⚠️ [stream_receive_window](#stream_receive_window)
+- ➕ [connection_receive_window](#connection_receive_window)
+- ➕ [connection_rotation_interval](#connection_rotation_interval)
+- ⏳ [quic_session_receive_window](#quic_session_receive_window)
+
+</Callout>
+
 ### Structure
 
 ```json
@@ -16,13 +25,15 @@ title: Naive
   "insecure_concurrency": 0,
   "extra_headers": {},
   "stream_receive_window": "",
+  "connection_receive_window": "",
+  "connection_rotation_interval": "",
   "udp_over_tcp": false | {},
   "quic": false,
   "quic_congestion_control": "",
-  "quic_session_receive_window": "",
   "tls": {},
 
   ... // Dial Fields
+
 }
 ```
 
@@ -30,23 +41,11 @@ title: Naive
 
 NaiveProxy outbound is only available on Apple platforms, Android, Windows and certain Linux builds.
 
-**Official Release Build Variants:**
+For this fork's CLI releases, use a `-naive` archive. On Windows and Linux,
+keep the bundled libcronet next to the executable and update both together.
+The Android archive links libcronet statically.
 
-| Build Variant | Platforms | Description |
-|---------------|-----------|-------------|
-| (no suffix) | Linux amd64/arm64 | purego build, `libcronet.so` included |
-| `-glibc` | Linux 386/amd64/arm/arm64/mipsle/mips64le/riscv64/loong64 | CGO build, dynamically linked with glibc, requires glibc >= 2.31 (loong64: >= 2.36) |
-| `-musl` | Linux 386/amd64/arm/arm64/mipsle/riscv64/loong64 | CGO build, statically linked with musl |
-| (no suffix) | Windows amd64/arm64 | purego build, `libcronet.dll` included |
-
-For Linux, choose the glibc or musl variant based on your distribution's libc type.
-
-**Runtime Requirements:**
-
-- **Linux purego**: `libcronet.so` must be in the same directory as the sing-box binary or in system library path
-- **Windows**: `libcronet.dll` must be in the same directory as `sing-box.exe` or in a directory listed in `PATH`
-
-For self-built binaries, see [Build from source](/installation/build-from-source/#with_naive_outbound).
+[Download this fork's Naive builds](/installation/releases/) or [build from source](/installation/build-from-source/#with_naive_outbound). Linux `-naive` archives use glibc. PTLS requires the bundled library.
 
 </Callout>
 
@@ -82,11 +81,20 @@ Extra headers to send in HTTP requests.
 
 #### stream_receive_window
 
-The flow control window.
+Receive window for each stream. The default is `6 MB` for QUIC.
+For HTTP/2, the default is `2 MB` on iOS and `64 MB` on other platforms.
 
-When `quic` is enabled, it sets the initial QUIC stream receive window, and `6 MB` is used by default.
+#### connection_receive_window
 
-Otherwise, it sets the HTTP/2 session receive window, the stream receive window is set to half of it, and `4 MB` is used by default on iOS, `128 MB` on other platforms.
+Receive window shared by all streams on a connection. The default is `15 MB` for QUIC.
+For HTTP/2, the default is `4 MB` on iOS and `128 MB` on other platforms.
+An omitted HTTP/2 connection window grows to at least the configured stream window.
+
+#### connection_rotation_interval
+
+After this interval, new streams use a fresh connection. Existing streams
+continue on their original connection. For example, use `"10m"` to rotate
+after ten minutes. Omit the field to use libcronet's default behavior.
 
 #### udp_over_tcp
 
@@ -113,15 +121,9 @@ QUIC congestion control algorithm.
 
 #### quic_session_receive_window
 
-<Callout type="info">
-
-Only used when `quic` is enabled.
-
-</Callout>
-
-The initial QUIC session receive window.
-
-`15 MB` is used by default.
+Deprecated in 1.15.0 and scheduled for removal in 1.17.0.
+Use `connection_receive_window`. The old field is used only when `quic`
+is enabled and `connection_receive_window` is absent.
 
 #### tls
 

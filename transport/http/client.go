@@ -3,6 +3,7 @@ package http
 import (
 	std_bufio "bufio"
 	"context"
+	stdtls "crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -41,6 +42,7 @@ type ClientOptions struct {
 	HTTP1Dialer                N.Dialer
 	RawDialer                  N.Dialer
 	TLSConfig                  aTLS.Config
+	GetClientCertificate       func(*stdtls.CertificateRequestInfo) (*stdtls.Certificate, error)
 	Server                     M.Socksaddr
 	Authority                  string
 	Username                   string
@@ -54,6 +56,7 @@ type ClientOptions struct {
 	ConnectionRotationInterval time.Duration
 	HTTP2Options               option.HTTP2Options
 	HTTP3Options               option.QUICOptions
+	HTTP3AdditionalSettings    map[uint64]uint64
 }
 
 type http3Client interface {
@@ -120,6 +123,16 @@ func NewClientWithTLS(ctx context.Context, logger logger.ContextLogger, outbound
 		return nil, err
 	}
 	options.Dialer = outboundDialer
+	if options.GetClientCertificate != nil {
+		if baseTLSConfig == nil {
+			return nil, C.ErrTLSRequired
+		}
+		config, configErr := baseTLSConfig.STDConfig()
+		if configErr != nil {
+			return nil, configErr
+		}
+		config.GetClientCertificate = options.GetClientCertificate
+	}
 	if baseTLSConfig != nil {
 		options.Dialer = tls.NewDialer(outboundDialer, baseTLSConfig)
 		if options.Version >= 2 && (alpnIsDefault || slices.Contains(tlsOptions.ALPN, "http/1.1")) {
@@ -137,6 +150,17 @@ func NewClientWithTLS(ctx context.Context, logger logger.ContextLogger, outbound
 	}
 	options.RawDialer = outboundDialer
 	options.Server = serverOptions.Build()
+	if options.Authority == "" {
+		var defaultPort uint16 = 80
+		if baseTLSConfig != nil {
+			defaultPort = 443
+		}
+		host := options.Server.AddrString()
+		if baseTLSConfig != nil && baseTLSConfig.ServerName() != "" {
+			host = baseTLSConfig.ServerName()
+		}
+		options.Authority = badhttp.FormatHostPort(host, options.Server.Port, defaultPort)
+	}
 	return NewClient(options)
 }
 

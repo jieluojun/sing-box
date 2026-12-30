@@ -11,6 +11,8 @@
 /sing-box
 /sing-box.exe
 /sing-box-android-*
+/wintun.dll
+/licenses/wintun.txt
 /build/
 /build-all/
 /build_libbox.exe
@@ -30,3 +32,7 @@ CLAUDE.md
 AGENTS.md
 /.claude/
 /logs/
+
+# Python bytecode (CI helpers under .github/tests)
+__pycache__/
+*.py[cod]

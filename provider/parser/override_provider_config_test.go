@@ -46,11 +46,11 @@ func TestOverrideDialerFromLocalAndRemoteConfig(t *testing.T) {
 			require.Equal(t, "gw.example", http.Headers.Build().Get("With-At"))
 			require.Equal(t, "kept", http.Headers.Build().Get("X-Test"))
 			require.Equal(t, "@example.com", http.Path)
-			require.Equal(t, "direct", http.Detour)
+			require.Equal(t, "direct", http.Detour.Tag)
 			ws := nodes[1].Options.(*option.VLESSOutboundOptions)
 			require.Equal(t, "/ws", ws.Transport.WebsocketOptions.Path)
 			require.Equal(t, "v.qq.com", ws.Transport.WebsocketOptions.Headers.Build().Get("Host"))
-			require.Equal(t, "direct", ws.Detour)
+			require.Equal(t, "direct", ws.Detour.Tag)
 		})
 	}
 }

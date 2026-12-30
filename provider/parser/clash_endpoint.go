@@ -22,6 +22,7 @@ func (d *DirectOption) Build() any {
 type ClashOpenVPNOption struct {
 	DialerOptions      `yaml:",inline"`
 	ServerOptions      `yaml:",inline"`
+	ClashTunnelDNS     `yaml:",inline"`
 	Proto              string   `yaml:"proto,omitempty"`
 	Dev                string   `yaml:"dev,omitempty"`
 	Cipher             string   `yaml:"cipher,omitempty"`
@@ -46,6 +47,9 @@ type ClashOpenVPNOption struct {
 }
 
 func (o *ClashOpenVPNOption) unsupported() string {
+	if _, reason := o.innerServers(); reason != "" {
+		return reason
+	}
 	if dev := strings.ToLower(strings.TrimSpace(o.Dev)); dev != "" && dev != "tun" {
 		return "OpenVPN dev " + o.Dev + " is not supported, only tun"
 	}
@@ -68,6 +72,14 @@ func (o *ClashOpenVPNOption) network() string {
 		return "tcp"
 	}
 	return ""
+}
+
+func clashOpenVPNCipher(name string) string {
+	name = strings.ToUpper(strings.TrimSpace(name))
+	if name == "AES-CBC" {
+		return "AES-128-CBC"
+	}
+	return name
 }
 
 func (o *ClashOpenVPNOption) Build() any {
@@ -96,7 +108,6 @@ func (o *ClashOpenVPNOption) Build() any {
 		Password:            o.Password,
 		TLS:                 tls,
 		Cipher:              o.Cipher,
-		DataCiphers:         o.DataCiphers,
 		DataCiphersFallback: o.DataCipherFallback,
 		Auth:                o.Auth,
 		CompressionLZO:      compression,
@@ -104,8 +115,52 @@ func (o *ClashOpenVPNOption) Build() any {
 		PingRestart:         badoption.Duration(time.Duration(o.PingRestart) * time.Second),
 		HandshakeWindow:     badoption.Duration(time.Duration(o.HandshakeTimeout) * time.Second),
 	}
+	for _, name := range o.DataCiphers {
+		options.DataCiphers = append(options.DataCiphers, clashOpenVPNCipher(name))
+	}
+	normalizeProviderOpenVPN(options)
+	options.InnerDNSServers, _ = o.innerServers()
 	options.MTU = uint32(o.MTU)
 	return options
+}
+
+// Clash remote DNS servers are reached through the selected VPN endpoint.
+// Keep them separate from the resolver used to bootstrap the VPN itself.
+type ClashTunnelDNS struct {
+	RemoteDNSResolve bool     `yaml:"remote-dns-resolve,omitempty"`
+	DNS              []string `yaml:"dns,omitempty"`
+}
+
+func (o *ClashTunnelDNS) innerServers() ([]netip.Addr, string) {
+	if !o.RemoteDNSResolve {
+		return nil, ""
+	}
+	var servers []netip.Addr
+	for _, value := range o.DNS {
+		address, err := netip.ParseAddr(strings.TrimSpace(value))
+		if err != nil || address.Zone() != "" || address.IsUnspecified() || address.IsMulticast() {
+			return nil, "remote-dns-resolve requires DNS server IP addresses"
+		}
+		servers = append(servers, address.Unmap())
+	}
+	return servers, ""
+}
+
+// Older provider caches stored the Clash cipher in the native static-key
+// field. Migrate both inputs before endpoint creation, including offline starts.
+func normalizeProviderOpenVPN(options *option.OpenVPNClientEndpointOptions) {
+	if options.Mode != "" && options.Mode != "tls" {
+		return
+	}
+	cipher := clashOpenVPNCipher(options.Cipher)
+	options.Cipher = ""
+	if len(options.DataCiphers) == 0 && cipher != "" {
+		options.DataCiphers = []string{cipher}
+	}
+	options.DataCiphersFallback = clashOpenVPNCipher(options.DataCiphersFallback)
+	if options.DataCiphersFallback == "" {
+		options.DataCiphersFallback = cipher
+	}
 }
 
 func clashOpenVPNControlWrap(wrapType string, key string, keyDirection string) *option.OpenVPNControlWrapOptions {

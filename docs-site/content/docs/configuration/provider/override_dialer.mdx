@@ -2,6 +2,8 @@
 title: Dialer Fields Override
 ---
 
+These settings apply to provider members that dial connections, including SSH, Naive, mieru, EasyTier and OpenVPN. `direct` is excluded. For DNS inside the tunnel, see [subscription DNS](/configuration/provider/clash/#dns).
+
 ### Structure
 
 ```json
@@ -14,6 +16,7 @@ title: Dialer Fields Override
   "inet4_bind_address": "0.0.0.0",
   "inet6_bind_address": "::",
   "routing_mark": 1234,
+  "protect_path": "",
   "reuse_addr": false,
   "connect_timeout": "5s",
   "tcp_fast_open": false,
@@ -41,7 +44,7 @@ title: Dialer Fields Override
 
 **Migration:** `host`, `path`, and `with_at` have moved from `override_transport` to `override_dialer`. Move these fields in existing configurations; XHTTP download overrides remain in `override_transport`.
 
-`detour` `bind_interface` `inet4_bind_address` `inet6_bind_address` `routing_mark` `reuse_addr` `connect_timeout` `tcp_fast_open` `tcp_multi_path` `udp_gso` `udp_fragment` `domain_resolver` `network_strategy` `network_type` `fallback_network_type` `fallback_delay` `tcp_keep_alive` `tcp_keep_alive_interval` `tcp_keep_alive_count` `disable_tcp_keep_alive` `domain_strategy` see [Dial Fields](/configuration/shared/dial).
+`detour` `bind_interface` `inet4_bind_address` `inet6_bind_address` `routing_mark` [`protect_path`](/configuration/shared/dial/#protect_path) `reuse_addr` `connect_timeout` `tcp_fast_open` `tcp_multi_path` `udp_gso` `udp_fragment` `domain_resolver` `network_strategy` `network_type` `fallback_network_type` `fallback_delay` `tcp_keep_alive` `tcp_keep_alive_interval` `tcp_keep_alive_count` `disable_tcp_keep_alive` `domain_strategy` see [Dial Fields](/configuration/shared/dial).
 
 For local subscriptions in standard sing-box JSON, effective overrides are written back to the source file. For Clash YAML, `host`, `path`, and `with_at` are also written back. Existing nodes and fields retain their relative order; new fields are appended, and `With-At` is placed before other HTTP outbound headers when those headers are modified. Indentation and formatting may change. Original values are replaced and are not restored when overrides are removed; back up the source first. YAML with anchors, aliases, merge keys, or multiple documents, commented or duplicate-key JSON, Clash JSON, and share links are overridden in memory only, without rewriting the source, and a warning is logged. Other override fields on Clash YAML also apply in memory only.
 

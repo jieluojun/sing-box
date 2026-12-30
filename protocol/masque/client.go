@@ -16,6 +16,7 @@ import (
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
+	dnsTransport "github.com/sagernet/sing-box/dns/transport"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/service/oomkiller"
@@ -50,6 +51,7 @@ type ClientEndpoint struct {
 	ctx                  context.Context
 	dnsRouter            adapter.DNSRouter
 	innerDNSQueryOptions adapter.DNSQueryOptions
+	innerDNS             *dnsTransport.EndpointResolver
 	tcpConcurrent        dialer.TCPConcurrentPolicy
 	client               *masque.Client
 	deviceOptions        *device.Options
@@ -68,6 +70,9 @@ type clientState struct {
 }
 
 func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEClientEndpointOptions) (adapter.Endpoint, error) {
+	if options.InnerDomainResolver != nil && len(options.InnerDNSServers) > 0 {
+		return nil, E.New("inner_domain_resolver and inner_dns_servers are mutually exclusive")
+	}
 	innerDNSQueryOptions, err := dialer.NewInnerDNSQueryOptions(ctx, options.InnerDomainResolver)
 	if err != nil {
 		return nil, E.Cause(err, "inner domain resolver")
@@ -100,30 +105,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	if err != nil {
 		return nil, err
 	}
-	headers := options.Headers.Build()
-	authority := headers.Get("Host")
-	headers.Del("Host")
-	if authority == "" {
-		server := options.ServerOptions.Build()
-		authority = server.String()
-		if server.Port == 443 {
-			authority = server.AddrString()
-			if server.IsIPv6() {
-				authority = "[" + authority + "]"
-			}
-		}
-	}
-	httpClient, err := http.NewClientWithTLS(ctx, logger, outboundDialer, options.ServerOptions, common.PtrValueOrDefault(options.TLS), options.DomainResolver, http.ClientOptions{
-		Authority:                  authority,
-		Username:                   options.Username,
-		Password:                   options.Password,
-		Headers:                    headers,
-		Version:                    version,
-		DisableVersionFallback:     options.DisableVersionFallback,
-		ConnectionRotationInterval: time.Duration(options.ConnectionRotationInterval),
-		HTTP2Options:               http2Options,
-		HTTP3Options:               options.HTTP3Options,
-	})
+	httpClient, err := newTunnelHTTPClient(ctx, logger, outboundDialer, options, version, http2Options)
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +124,14 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		onDemand:             options.OnDemand,
 	}
 	clientEndpoint.tcpConcurrent = dialer.NewTCPConcurrentPolicy(ctx, options.TCPConcurrent)
+	if len(options.InnerDNSServers) > 0 {
+		clientEndpoint.innerDNS, err = dnsTransport.NewEndpointResolver(logger, clientEndpoint, options.InnerDNSServers)
+		if err != nil {
+			httpClient.Close()
+			return nil, err
+		}
+		clientEndpoint.innerDNSQueryOptions.Transport = clientEndpoint.innerDNS
+	}
 	clientEndpoint.state.Store(&clientState{})
 	clientEndpoint.deviceOptions = newDeviceOptions(ctx, logger, clientEndpoint, options.MASQUEEndpointOptions, time.Duration(options.UDPTimeout), nil)
 	clientEndpoint.client, err = masque.NewClient(masque.ClientOptions{
@@ -151,7 +141,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		Protocol:             options.Protocol,
 		Path:                 options.Path,
 		HTTP2ConnectMode:     options.HTTP2ConnectMode,
-		OmitCapsuleContextID: options.CapsuleIncludeContextID != nil && !*options.CapsuleIncludeContextID,
+		OmitCapsuleContextID: options.DisableCapsuleContextID,
 		Address:              options.Address,
 		AdvertiseRoutes:      options.AdvertiseRoutes,
 		Handler:              clientEndpoint,
@@ -163,7 +153,36 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	return clientEndpoint, nil
 }
 
+func newTunnelHTTPClient(ctx context.Context, logger log.ContextLogger, outboundDialer N.Dialer, options option.MASQUEClientEndpointOptions, version int, http2Options option.HTTP2Options) (*http.Client, error) {
+	headers := options.Headers.Build()
+	authority := headers.Get("Host")
+	headers.Del("Host")
+	tlsOptions := common.PtrValueOrDefault(options.TLS)
+	httpOptions := http.ClientOptions{
+		Authority:                  authority,
+		Username:                   options.Username,
+		Password:                   options.Password,
+		Headers:                    headers,
+		Version:                    version,
+		DisableVersionFallback:     options.DisableVersionFallback,
+		ConnectionRotationInterval: time.Duration(options.ConnectionRotationInterval),
+		HTTP2Options:               http2Options,
+		HTTP3Options:               options.HTTP3Options,
+	}
+	if options.Protocol == "cf-connect-ip" {
+		if err := configureCloudflareClient(&tlsOptions, &httpOptions); err != nil {
+			return nil, err
+		}
+	}
+	return http.NewClientWithTLS(ctx, logger, outboundDialer, options.ServerOptions, tlsOptions, options.DomainResolver, httpOptions)
+}
+
 func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
+	if c.innerDNS != nil {
+		if err := c.innerDNS.Start(stage, scope); err != nil {
+			return err
+		}
+	}
 	switch stage {
 	case adapter.StartStateInitialize:
 		c.deviceOptions.MemoryPressure = oomkiller.MemoryPressure(c.ctx)
@@ -177,6 +196,9 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		c.deviceOptions = nil
 		scope.Add(c.client.Close)
 	case adapter.StartStatePostStart:
+		if c.onDemand {
+			c.SetKeepIdleConnections(false)
+		}
 		c.client.Start()
 	}
 	return nil
@@ -215,9 +237,7 @@ func (c *ClientEndpoint) WriteInboundBuffers(packetBuffers []*buf.Buffer) error 
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
-	err := c.device.WriteInboundBuffers(packetBuffers)
-	buf.ReleaseMulti(packetBuffers)
-	return err
+	return c.device.WriteInboundBuffers(packetBuffers)
 }
 
 func (c *ClientEndpoint) WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) error {
@@ -225,9 +245,7 @@ func (c *ClientEndpoint) WaitWriteInboundBuffers(packetBuffers []*buf.Buffer) er
 		buf.ReleaseMulti(packetBuffers)
 		return nil
 	}
-	err := c.device.WaitWriteInboundBuffers(packetBuffers)
-	buf.ReleaseMulti(packetBuffers)
-	return err
+	return c.device.WaitWriteInboundBuffers(packetBuffers)
 }
 
 func (c *ClientEndpoint) FrontHeadroom() int {
@@ -235,6 +253,9 @@ func (c *ClientEndpoint) FrontHeadroom() int {
 }
 
 func (c *ClientEndpoint) InterfaceUpdated(ctx context.Context) {
+	if c.innerDNS != nil {
+		c.innerDNS.Reset()
+	}
 	c.client.RestartSession()
 }
 
@@ -243,6 +264,9 @@ func (c *ClientEndpoint) OnDemand() bool {
 }
 
 func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
+	if !keep && c.innerDNS != nil {
+		c.innerDNS.Reset()
+	}
 	if keep {
 		c.client.Resume()
 	} else {
@@ -251,13 +275,12 @@ func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
 }
 
 func (c *ClientEndpoint) waitReady(ctx context.Context) error {
-	if !c.onDemand {
-		if !c.client.Ready() {
-			return E.New("endpoint is not ready yet")
-		}
+	if c.client.Ready() {
 		return nil
 	}
-	c.client.Resume()
+	if !c.onDemand {
+		return endpoint.ErrNotReady
+	}
 	waitCtx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
 	defer cancel()
 	return c.client.WaitReady(waitCtx)
@@ -300,11 +323,8 @@ func (c *ClientEndpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destin
 }
 
 func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
-	if c.onDemand {
-		c.client.Resume()
-	}
 	if !c.client.Ready() {
-		return E.New("endpoint is not ready yet")
+		return endpoint.ErrNotReady
 	}
 	return c.client.WritePacketBuffers(common.Map(packets, func(packet []byte) *buf.Buffer {
 		packetBuffer := buf.NewSize(masque.PacketHeadroom + len(packet))
@@ -315,9 +335,6 @@ func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
 }
 
 func (c *ClientEndpoint) writePacketBuffers(packetBuffers []*buf.Buffer) error {
-	if c.onDemand {
-		c.client.Resume()
-	}
 	return c.client.WritePacketBuffers(packetBuffers, false)
 }
 
