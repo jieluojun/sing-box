@@ -7,7 +7,7 @@
 [![Last Commit](https://img.shields.io/github/last-commit/MiChongs/sing-box/xiaobaf14g-testing)](https://github.com/MiChongs/sing-box/commits/xiaobaf14g-testing)
 [![Code Size](https://img.shields.io/github/languages/code-size/MiChongs/sing-box)](https://github.com/MiChongs/sing-box)
 
-本项目是 [sing-box](https://github.com/SagerNet/sing-box) 的衍生版本，基于 [reF1nd/sing-box](https://github.com/reF1nd/sing-box) 维护。在兼容上游配置格式的前提下，本分支新增 Smart 出站组、XHTTP 传输、VLESS Encryption、QUICX、Nowhere、AnyX（含 PseudoVPN 三层透传）与 mieru 协议、幻影 TLS、nested 嵌套代理组以及 EasyTier 端点，增强了订阅 Provider，扩展了 Clash API，并为 Windows、Linux、macOS、FreeBSD 与 Android 提供命令行程序的发布构建，SFA、SFW、SFL 图形客户端按需构建。当前同步至上游 sing-box 1.15.0-beta.3。
+本项目是 [sing-box](https://github.com/SagerNet/sing-box) 的衍生版本，基于 [reF1nd/sing-box](https://github.com/reF1nd/sing-box) 维护。在兼容上游配置格式的前提下，本分支新增 Smart 出站组、XHTTP 传输、VLESS Encryption、QUICX、Nowhere、AnyX（含 PseudoVPN 三层透传）与 mieru 协议、幻影 TLS、nested 嵌套代理组以及 EasyTier 端点，增强了订阅 Provider，扩展了 Clash API，并为 Windows、Linux、macOS、FreeBSD 与 Android 提供命令行程序的发布构建，SFA、SFW、SFL 图形客户端按需构建。当前同步至上游 sing-box 1.15.0-beta.7。
 
 完整文档：<https://michongs.github.io/sing-box/>（[简体中文](https://michongs.github.io/sing-box/zh-Hans/docs/) · [English](https://michongs.github.io/sing-box/en/docs/)）
 
@@ -24,6 +24,7 @@
 - [nested 嵌套代理组](#nested-嵌套代理组)
 - [EasyTier 端点](#easytier-端点)
 - [eBPF 入站](#ebpf-入站)
+- [域名解析与分流](#域名解析与分流)
 - [TCP 并发拨号](#tcp-并发拨号)
 - [订阅 Provider 扩展](#订阅-provider-扩展)
 - [Clash API 扩展](#clash-api-扩展)
@@ -541,6 +542,20 @@ wazero 仅在 amd64 与 arm64 架构上以编译方式执行，其他架构使�
 
 完整说明参见 [eBPF 入站](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/inbound/ebpf/)、[内核要求](https://michongs.github.io/sing-box/zh-Hans/docs/manual/misc/ebpf-kernel-requirements/)与[故障排查](https://michongs.github.io/sing-box/zh-Hans/docs/manual/misc/ebpf-troubleshooting/)。
 
+## 域名解析与分流
+
+从上游 `v1.15.0-beta.4` 开始，`resolve` 支持 `route_only`。**请将旧配置中的 `"match_only": true` 改为 `"route_only": true`**。本分支已移除旧字段，保留旧字段会导致配置检查失败。
+
+```json
+{ "action": "resolve", "server": "route-dns", "route_only": true }
+```
+
+- **分流与建连分开。** 直连、WireGuard、Tailscale、NetBird、MASQUE、OpenVPN、OpenConnect、IKEv2、SSTP、SOCKS4 和 Tailcat 按自身解析策略处理域名，支持域名的代理仍可传递域名。仅当 VLESS 或 VMess 的 UDP 实际使用 `packetaddr` 且需要 IP 时，才复用分流结果。
+- **多次解析各有用途。** 后续规则只匹配最新解析结果。若此前已有普通 `resolve`，建连时会恢复最后一次普通解析的地址。
+- **地址与版本同步。** `ip_version` 将 IPv4 映射的 IPv6 地址按 IPv4 处理。嗅探覆写目标或使用 `override_address` 会清除旧结果，内部 DNS 查询也会隔离解析状态。
+
+参见 [resolve 配置与多次解析示例](docs-site/content/translations/configuration/route/rule_action.zh-Hans.mdx#route_only)。
+
 ## TCP 并发拨号
 
 `dns.tcp_concurrent` 对域名解析出的多个地址并发建立 TCP 连接，采用最先建立的连接，对应 mihomo 的 `tcp-concurrent`。
@@ -600,6 +615,14 @@ wazero 仅在 amd64 与 arm64 架构上以编译方式执行，其他架构使�
 - **拨号**：订阅 DNS 不经过 `detour`，以免通过节点解析节点地址形成环路；`override_dialer` 的其余拨号字段（`bind_interface`、`routing_mark` 等）对它照常生效。订阅为 DNS 服务器指定的拨号字段和 TLS 文件路径会被忽略。
 - **复用连接**：只要还有被引用的节点，订阅 DNS 就会保持空闲连接，DoH 等协议不用每次查询都重新握手。
 
+### Clash 订阅中的 VPN 端点
+
+- **OpenVPN** 使用 TLS 模式。订阅中的 `data-ciphers` 和 `data-ciphers-fallback` 分别优先决定协商列表和回退算法。只写了 `cipher` 时，Provider 会用它填充两项。原生 `openvpn-client` 的 `cipher` 仍仅适用于 `static_key` 模式。
+- **Cloudflare WARP MASQUE** 支持 `network: h3`（默认，需要 `with_quic`）和 `network: h2`。请提供已注册的 `private-key`、服务端 `public-key` 及至少一个隧道地址（`ip` 或 `ipv6`）。Provider 使用客户端密钥签发短期证书，始终校验服务端公钥。可用 `sni`、`uri`、`mtu` 和 `handshake-timeout` 覆写默认值。
+- **隧道内 DNS**。当 Clash 的 OpenVPN 或 WARP MASQUE 节点设置了 `remote-dns-resolve: true` 和由 IP 地址组成的 `dns` 列表时，Provider 将其转换为 `inner_dns_servers`。查询通过相应的 VPN 隧道发出，VPN 服务器自身仍使用拨号设置解析。未配置远程 DNS 时沿用现有 DNS 路由。WARP 的 `h3-l4proxy` 仍不支持。
+
+升级到 beta.7 修订版 .3 后，Provider 会在读取旧缓存时迁移 OpenVPN TLS 节点的 `cipher`，保留静态密钥节点的原始配置。检测到旧版缓存标识时，远程 Provider 会保留可用节点并在后台重新下载一次订阅，补回旧版本跳过的节点。只有本地文件、没有缓存记录时，请手动刷新订阅。
+
 ### 覆写范围
 
 `override_dialer` 现在作用于订阅中所有会发起拨号的协议，包括 ssh、naive、mieru、EasyTier、OpenVPN 等此前会静默忽略覆写的协议，`direct` 除外。`override_anytls` 同时作用于 `anytls` 与 `anyx` 节点，并新增 `use_anyx`、`pseudo_vpn` 及 AnyX 会话相关字段。
@@ -618,7 +641,7 @@ wazero 仅在 amd64 与 arm64 架构上以编译方式执行，其他架构使�
 | `hitCount` / `hitAt` | 命中次数与最近命中时间 |
 | `missCount` / `missAt` | 未命中次数与最近未命中时间 |
 
-规则列表依次包含 DNS 规则与路由规则，`index` 为规则在合并列表中的位置。`PATCH /rules/disable` 按索引批量启用或禁用规则，请求体为索引到布尔值的映射，例如 `{"0": true, "5": false}`，成功时返回 204。
+规则列表依次包含路由规则与 DNS 规则，`index` 为规则在合并列表中的位置。`PATCH /rules/disable` 按索引批量启用或禁用规则，请求体为索引到布尔值的映射，例如 `{"0": true, "5": false}`，成功时返回 204。
 
 统计仅计入顶层规则，已禁用的规则及位于首条终止规则之后的规则不参与计数。统计数据保存在内存中，重启或重新加载配置后清零。
 
@@ -649,7 +672,7 @@ wazero 仅在 amd64 与 arm64 架构上以编译方式执行，其他架构使�
 
 ## 其他改进
 
-- **URLTest 健康检查**：每个检查周期优先探测热点节点（手动指定的节点、当前选择的节点及延迟最低的 4 个节点）与尚未探测的节点，其余节点按探测时间先后轮流检查。持续失败的节点按 1、2、4、8 个周期退避，网络变化时重置。当前选择的节点在连续 2 次探测失败或 5 次拨号失败后才会更换。
+- **URLTest 健康检查**：自动选择时，连接失败 3 秒后单独复测该节点。复测通过则保留延迟并信任 1 分钟，否则移除历史结果并重新选点。手动固定的成员由用户解除固定或触发组测速后恢复自动选择。详见 [URLTest](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/urltest/)。
 - **缓存一致性**：规则集与订阅 Provider 的缓存记录与磁盘文件不一致时，直接加载磁盘文件，不再重新下载。远程规则集的下载体积上限为 50 MiB。
 - **订阅解析**：支持 XHTTP 配置与 VLESS Encryption；正确解析 ECH 配置中的 `query-server-name`；修复 VMess `cipher: auto` 在 TLS 下被转换为 `zero` 的问题。
 - **网络切换**：尚未获取默认网卡时由内核选择路由；网络切换期间的不可达错误降为 Debug 级别，且每秒至多记录一次。
@@ -683,7 +706,11 @@ wazero 仅在 amd64 与 arm64 架构上以编译方式执行，其他架构使�
 
 ## 发布产物
 
-推送 `v<版本>` 标签（如 `v1.15.0-alpha.18`）或手动触发 `xiaobaf14g-release.yml` 工作流后，将构建产物并发布至 [Releases](https://github.com/MiChongs/sing-box/releases)。Release 标签和标题格式为 `v<版本>-<9位源码提交哈希>`，例如 `v1.15.0-alpha.18-149ad84c8`。版本号始终显示完整的三段式 `主.次.修订`（`1.15.0-alpha.18` 拼接哈希后为 `1.15.0-alpha.18-149ad84c8`），省略修订号时自动补全（`1.15` → `1.15.0`）。推送的原始 `v*` 标签不会被修改；自动生成的带提交哈希标签只是发布标识，再次推送不会触发新的构建。
+推送 `v<版本>` 标签（如 `v1.15.0-beta.7-xiaobaf14g.1`）或手动触发 `xiaobaf14g-release.yml` 工作流后，将构建全部产物并发布至 [Releases](https://github.com/MiChongs/sing-box/releases)。Release 标签和标题格式为 `v<版本>-<9位源码提交哈希>`，例如 `v1.15.0-beta.7-xiaobaf14g.1-149ad84c8`。版本号始终显示完整的三段式 `主.次.修订`，省略修订号时自动补全（`1.15` → `1.15.0`）。推送的原始 `v*` 标签不会被修改；自动生成的带提交哈希标签只是发布标识，再次推送不会触发新的构建。
+
+默认发布构建已启用 `with_openvpn`，标准版和实验版均支持 OpenVPN 端点及 DNS 传输。
+
+Windows 版的压缩包包含 `wintun.dll` 和 `licenses/wintun.txt`。使用 TUN 时请将对应架构的 DLL 与程序放在同一目录。Naive 版另外附带 `libcronet` 动态库与 `licenses/cronet.txt`。
 
 手动运行工作流时，版本号可留空：系统会使用当前提交可到达的最近版本标签；没有版本标签时使用仓库中的 `release/BASE_VERSION`。同步到新的上游版本时应一并更新该文件。是否标记为预发布由工作流选项决定；标签触发时根据 `alpha`、`beta` 或 `rc` 判断。
 
@@ -710,9 +737,10 @@ Zashboard 等 Clash API 面板显示的内核版本包含源码提交的前 9 �
 | `-musl` | 启用 CGO，基于 musl 完全静态链接 |
 | `-ebpf` | 额外启用 `with_ebpf`，提供于全部 Linux 目标及 Android |
 | `-easytier` | 额外启用 `with_easytier`，实验性构建，提供于 Windows、Linux、macOS 的 amd64 与 arm64 以及 Android |
-| `-ebpf-easytier` | 同时启用 `with_ebpf` 与 `with_easytier`，实验性构建，仅提供于 Android |
+| `-ebpf-easytier` | 同时启用 `with_ebpf` 与 `with_easytier`，实验性构建，提供于 Linux arm64 和 Android |
+| `-naive` | 启用 `with_naive_outbound`，实验性构建，提供于 Windows 和 Linux 的 amd64、arm64 以及 Android arm64-v8a |
 
-桌面平台的命令行程序不包含 NaiveProxy 出站（`with_naive_outbound`）。每次发布同时附带 `SHA256SUMS` 校验文件。
+使用 NaiveProxy 出站请选择 `-naive` 包。Windows 和 Linux 请将包内的 `libcronet.dll` 或 `libcronet.so` 与程序放在同一目录，升级时一起替换。Linux 动态库需要 glibc。Android 版静态链接 libcronet。每次发布同时附带 `SHA256SUMS` 校验文件。
 
 ## 图形客户端
 
@@ -732,6 +760,8 @@ Zashboard 等 Clash API 面板显示的内核版本包含源码提交的前 9 �
 
 ## 从源码构建
 
+[third_party](third_party/README.md) 中保留了与 beta.7 同步的四个定制 Go 模块，构建时请保留这些目录。
+
 发布构建当前使用 Go 1.27.5，构建标记与链接器参数分别维护在 `release/DEFAULT_BUILD_TAGS_*` 与 `release/LDFLAGS` 中。以 Linux、macOS 或 FreeBSD 为目标时，可使用以下命令构建：
 
 ```bash
@@ -741,7 +771,7 @@ go build -trimpath \
   ./cmd/sing-box
 ```
 
-- 以 Windows 为目标时，改用 `release/DEFAULT_BUILD_TAGS_WINDOWS`，并移除其中的 `with_naive_outbound`。
+- 以 Windows 为目标时，改用 `release/DEFAULT_BUILD_TAGS_WINDOWS`，并移除其中的 `with_naive_outbound`。在构建主机上运行 `go run ./cmd/internal/stage_wintun amd64 .` 可将 Wintun 和许可证复制到当前目录，按目标架构替换 `amd64`。
 - 在标记列表末尾追加 `,with_ebpf`（仅 Linux 与 Android）或 `,with_easytier`，即可启用对应功能。
 - 通过 `-ldflags "-X github.com/sagernet/sing-box/constant.Version=<版本>"` 写入版本号。
 - 以 `amd64` 为目标时，可设置 `GOAMD64=v3` 或 `GOAMD64=v4` 构建针对新型处理器优化的版本。
@@ -752,8 +782,9 @@ go build -trimpath \
 
 文档站 <https://michongs.github.io/sing-box/> 基于上游 [SagerNet/sing-box.sagernet.org](https://github.com/SagerNet/sing-box.sagernet.org) 构建，提供简体中文与英文，内容同步上游最新文档并包含本分支的全部扩展功能。源码位于 [`docs-site/`](./docs-site)。
 
-- 入门：[安装](https://michongs.github.io/sing-box/zh-Hans/docs/installation/package-manager/) · [从源码构建](https://michongs.github.io/sing-box/zh-Hans/docs/installation/build-from-source/) · [配置总览](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/)
-- [Smart 出站组](https://michongs.github.io/sing-box/zh-Hans/docs/smart/) · [订阅 Provider](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/provider/) · [Clash API](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/experimental/clash-api/)
+- [分支特性](https://michongs.github.io/sing-box/zh-Hans/docs/features/) · [升级到 beta.7](https://michongs.github.io/sing-box/zh-Hans/docs/migration/#fork-beta7) · [更新日志](https://michongs.github.io/sing-box/zh-Hans/docs/changelog/)
+- 入门：[下载与安装](https://michongs.github.io/sing-box/zh-Hans/docs/installation/releases/) · [从源码构建](https://michongs.github.io/sing-box/zh-Hans/docs/installation/build-from-source/) · [配置总览](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/)
+- [Smart 出站组](https://michongs.github.io/sing-box/zh-Hans/docs/smart/) · [订阅 Provider](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/provider/) · [Clash 转换](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/provider/clash/) · [Clash API](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/experimental/clash-api/)
 - 协议：[AnyX](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/anyx/) · [QUICX](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/quicx/) · [Nowhere](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/nowhere/) · [mieru](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/mieru/) · [XHTTP](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/shared/v2ray-transport/#xhttp) · [TLS（含幻影 TLS）](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/shared/tls/)
 - 代理组：[nested](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/nested/) · [loadbalance](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/loadbalance/) · [URLTest](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/urltest/) · [pass](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/outbound/pass/)
 - 网络：[EasyTier 端点](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/endpoint/easytier/) · [eBPF 入站](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/inbound/ebpf/) · [预匹配](https://michongs.github.io/sing-box/zh-Hans/docs/configuration/shared/pre-match/)

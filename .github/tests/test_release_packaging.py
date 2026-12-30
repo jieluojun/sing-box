@@ -37,7 +37,18 @@ class ReleasePackagingTest(unittest.TestCase):
         (self.bin / "go").write_text('''#!/usr/bin/env bash
 set -eu
 printf '%s\\n' "$*" >> "$PWD/go-log"
-if [ "$1" = run ]; then
+if [ "$1" = run ] && [ "$2" = ./cmd/internal/stage_wintun ]; then
+  mkdir -p "$4/licenses"
+  printf wintun > "$4/wintun.dll"
+  printf wintun-license > "$4/licenses/wintun.txt"
+elif [ "$1" = list ]; then
+  dir="$PWD/cronet-lib"
+  mkdir -p "$dir"
+  printf library > "$dir/libcronet.so"
+  printf library > "$dir/libcronet.dll"
+  printf cronet-license > "$dir/LICENSE"
+  printf '%s\\n' "$dir"
+elif [ "$1" = run ]; then
   printf binary > sing-box-android-arm64-v8a
 else
   while [ "$#" -gt 0 ]; do
@@ -60,11 +71,11 @@ fi
                                 cwd=self.dir, env=dict(self.env, **env), capture_output=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def assert_archive(self, name, binary_name="sing-box"):
+    def assert_archive(self, name, binary_name="sing-box", extra=()):
         archive = self.dir / "dist" / f"{name}.tar.gz"
         self.assertTrue(archive.exists(), archive)
         with tarfile.open(archive, "r:gz") as tar:
-            self.assertEqual(tar.getnames(), [binary_name])
+            self.assertEqual(tar.getnames(), [binary_name, *extra])
             binary = tar.extractfile(binary_name)
             self.assertIsNotNone(binary)
             self.assertEqual(binary.read(), b"binary")
@@ -84,8 +95,9 @@ fi
     def test_windows_archive_contains_standard_executable_name(self):
         self.run_step("desktop", "Build binaries", GOOS="windows", GOARCH="amd64",
                       TAGS_SRC="windows", EXT=".exe", EBPF="false")
-        self.run_step("desktop", "Pack with tar.gz")
-        self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-windows_amd64", "sing-box.exe")
+        self.run_step("desktop", "Pack with tar.gz", GOOS="windows", GOARCH="amd64")
+        self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-windows_amd64", "sing-box.exe",
+                            extra=["wintun.dll", "licenses/wintun.txt"])
 
     def test_android_normal_and_experimental_archive_names(self):
         ndk = self.dir / "ndk" / "toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -98,7 +110,26 @@ fi
         self.run_step("android", "Build experimental variants via build_libbox", **env)
         for suffix in ("", "-ebpf", "-easytier", "-ebpf-easytier"):
             self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-android-arm64-v8a{suffix}")
+        self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-android-arm64-v8a-naive",
+                            extra=["licenses/cronet.txt"])
         self.assertIn(f"-version {VERSION}", (self.dir / "go-log").read_text())
+
+    def test_naive_linux_archive_contains_cronet(self):
+        self.run_step("experimental", "Build binary", FEATURE="naive",
+                      FEATURE_TAG="with_naive_outbound,with_purego")
+        self.run_step("experimental", "Pack with tar.gz", FEATURE="naive")
+        self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-linux_arm64-naive",
+                            extra=["libcronet.so", "licenses/cronet.txt"])
+
+    def test_naive_windows_archive_contains_cronet_dll_and_wintun(self):
+        self.run_step("experimental", "Build binary", GOOS="windows", GOARCH="amd64",
+                      TAGS_SRC="windows", EXT=".exe", FEATURE="naive",
+                      FEATURE_TAG="with_naive_outbound")
+        self.run_step("experimental", "Pack with tar.gz", GOOS="windows", GOARCH="amd64",
+                      FEATURE="naive")
+        self.assert_archive(f"sing-box-{ARTIFACT_VERSION}-windows_amd64-naive", "sing-box.exe",
+                            extra=["wintun.dll", "licenses/wintun.txt",
+                                   "libcronet.dll", "licenses/cronet.txt"])
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell not installed")
     def test_sfw_package_renaming(self):

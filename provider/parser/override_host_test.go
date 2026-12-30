@@ -63,7 +63,7 @@ func TestOverrideHostOutboundsAndTLSIndependent(t *testing.T) {
 	detour := "direct"
 	got := overrideOutbounds(outbounds, &option.OverrideDialerOptions{Detour: &detour, Host: common.Ptr("v.qq.com")}, nil, nil, nil, nil, "")
 	cns := got[0].Options.(*option.CNSOutboundOptions)
-	require.Equal(t, "direct", cns.Detour)
+	require.Equal(t, "direct", cns.Detour.Tag)
 	require.Equal(t, "v.qq.com", cns.Headers.Build().Get("Host"))
 	require.Equal(t, "kept", cns.Headers.Build().Get("X-Test"))
 	require.NotContains(t, cns.Headers, "host")

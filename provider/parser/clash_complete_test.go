@@ -90,7 +90,7 @@ proxies:
 	require.Empty(t, warnings)
 	require.Len(t, outbounds, 2)
 	ss := outbounds[0].Options.(*option.ShadowsocksOutboundOptions)
-	require.Equal(t, "ss-stls (shadow-tls)", ss.Detour)
+	require.Equal(t, "ss-stls (shadow-tls)", ss.Detour.Tag)
 	require.Empty(t, ss.Plugin)
 	require.Equal(t, option.NetworkList(N.NetworkTCP), ss.Network, "native UDP cannot pass the shadowtls detour")
 
@@ -116,7 +116,7 @@ proxies:
 	require.Len(t, outbounds, 4)
 	vless := outbounds[0].Options.(*option.VLESSOutboundOptions)
 	require.Nil(t, vless.TLS, "the proxy runs in plain text over shadow-tls")
-	require.Equal(t, "v (shadow-tls)", vless.Detour)
+	require.Equal(t, "v (shadow-tls)", vless.Detour.Tag)
 	helper := outbounds[1].Options.(*option.ShadowTLSOutboundOptions)
 	require.Equal(t, 2, helper.Version, "mihomo defaults to version 2")
 	require.Equal(t, "www.apple.com", helper.TLS.ServerName)
@@ -134,8 +134,8 @@ proxies:
   - {name: ss, type: ss, server: 1.2.3.4, port: 443, cipher: aes-128-gcm, password: x, plugin: shadow-tls, plugin-opts: {host: a.com, password: p}}
 `, &option.OverrideDialerOptions{Detour: &detour}, nil, nil, nil, "sub")
 	require.NoError(t, err)
-	require.Equal(t, "sub/ss (shadow-tls)", outbounds[0].Options.(*option.ShadowsocksOutboundOptions).Detour)
-	require.Equal(t, "front", outbounds[1].Options.(*option.ShadowTLSOutboundOptions).Detour,
+	require.Equal(t, "sub/ss (shadow-tls)", outbounds[0].Options.(*option.ShadowsocksOutboundOptions).Detour.Tag)
+	require.Equal(t, "front", outbounds[1].Options.(*option.ShadowTLSOutboundOptions).Detour.Tag,
 		"the provider detour applies to the outermost hop")
 }
 
@@ -269,6 +269,9 @@ proxies:
 	require.Equal(t, C.TypeOpenVPNClient, endpoints[0].Type)
 	ovpn := endpoints[0].Options.(*option.OpenVPNClientEndpointOptions)
 	require.Equal(t, "tcp", ovpn.Network)
+	require.Empty(t, ovpn.Cipher)
+	require.Equal(t, []string{"AES-256-GCM", "CHACHA20-POLY1305"}, []string(ovpn.DataCiphers))
+	require.Equal(t, "AES-256-GCM", ovpn.DataCiphersFallback)
 	require.Equal(t, "yes", ovpn.CompressionLZO)
 	require.Equal(t, "/etc/ca.crt", ovpn.TLS.CertificatePath)
 	require.Equal(t, "tls_auth", ovpn.TLS.ControlWrap.Type)
@@ -284,6 +287,51 @@ proxies:
 	require.Len(t, easytier.ProxyNetworks, 2)
 	require.Equal(t, "10.1.0.0/24", easytier.ProxyNetworks[1].MappedCIDR.Build(netip.Prefix{}).String())
 	require.Equal(t, "k", easytier.SecureMode.PrivateKey)
+}
+
+func TestClashOpenVPNTLSCiphers(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		fields   string
+		ciphers  []string
+		fallback string
+	}{
+		{"defaults", "", nil, ""},
+		{"legacy", "cipher: AES-256-CBC", []string{"AES-256-CBC"}, "AES-256-CBC"},
+		{"alias", "cipher: aes-cbc", []string{"AES-128-CBC"}, "AES-128-CBC"},
+		{"explicit fallback", "cipher: AES-256-GCM, data-ciphers-fallback: AES-128-CBC", []string{"AES-256-GCM"}, "AES-128-CBC"},
+		{"explicit list", "data-ciphers: [AES-128-GCM, AES-256-GCM]", []string{"AES-128-GCM", "AES-256-GCM"}, ""},
+		{"explicit both", "cipher: AES-256-CBC, data-ciphers: [chacha20-poly1305], data-ciphers-fallback: aes-128-gcm", []string{"CHACHA20-POLY1305"}, "AES-128-GCM"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, endpoints, warnings := parseClashWithWarnings(t, "proxies:\n  - {name: vpn, type: openvpn, server: vpn.example, port: 1194, "+test.fields+"}")
+			require.Empty(t, warnings)
+			require.Len(t, endpoints, 1)
+			o := endpoints[0].Options.(*option.OpenVPNClientEndpointOptions)
+			require.NotNil(t, o.TLS)
+			require.Empty(t, o.Cipher)
+			require.Equal(t, test.ciphers, []string(o.DataCiphers))
+			require.Equal(t, test.fallback, o.DataCiphersFallback)
+		})
+	}
+}
+
+func TestClashOpenVPNRemoteDNS(t *testing.T) {
+	_, eps, warnings := parseClashWithWarnings(t, `
+proxies:
+  - {name: on, type: openvpn, server: a, port: 1194, remote-dns-resolve: true, dns: [1.1.1.1, 8.8.8.8]}
+  - {name: off, type: openvpn, server: a, port: 1194, remote-dns-resolve: false, dns: [1.1.1.1]}
+  - {name: invalid, type: openvpn, server: a, port: 1194, remote-dns-resolve: true, dns: [dns.example]}
+`)
+	require.Len(t, eps, 2)
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "DNS server IP")
+	on := eps[0].Options.(*option.OpenVPNClientEndpointOptions)
+	require.Len(t, on.InnerDNSServers, 2)
+	require.Equal(t, "1.1.1.1", on.InnerDNSServers[0].String())
+	require.Equal(t, "8.8.8.8", on.InnerDNSServers[1].String())
+	require.Nil(t, on.DomainResolver)
+	require.Empty(t, eps[1].Options.(*option.OpenVPNClientEndpointOptions).InnerDNSServers)
 }
 
 func TestParseClashXHTTPDownloadSettings(t *testing.T) {

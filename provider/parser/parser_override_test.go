@@ -38,7 +38,7 @@ func TestOverrideRealityOption(t *testing.T) {
 func TestOverrideTransportOption(t *testing.T) {
 	downloadSettings := &option.V2RayXHTTPDownloadOptions{
 		DialerOptions: option.DialerOptions{
-			Detour: "outbound-proxy",
+			Detour: option.OutboundReference{Tag: "outbound-proxy"},
 		},
 		OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 			TLS: &option.OutboundTLSOptions{
@@ -86,8 +86,8 @@ func TestOverrideTransportOption(t *testing.T) {
 	if ds.Enabled == nil || !*ds.Enabled {
 		t.Errorf("expected DownloadSettings.Enabled == true")
 	}
-	if ds.Detour != "direct" {
-		t.Errorf("expected DownloadSettings.Detour == 'direct', got '%s'", ds.Detour)
+	if ds.Detour.Tag != "direct" {
+		t.Errorf("expected DownloadSettings.Detour == 'direct', got '%s'", ds.Detour.Tag)
 	}
 	if ds.TLS == nil || ds.TLS.Reality == nil {
 		t.Fatalf("inner TLS Reality must not be nil")
@@ -113,7 +113,7 @@ func TestOverrideOutbounds_FullChain(t *testing.T) {
 				Extra: &option.V2RayXHTTPOptions{
 					DownloadSettings: &option.V2RayXHTTPDownloadOptions{
 						DialerOptions: option.DialerOptions{
-							Detour: "old-detour",
+							Detour: option.OutboundReference{Tag: "old-detour"},
 						},
 					},
 				},
@@ -144,8 +144,8 @@ func TestOverrideOutbounds_FullChain(t *testing.T) {
 	if len(xhttpOpts.Host) != 1 || xhttpOpts.Host[0] != "v.qq.com" {
 		t.Errorf("expected main XHTTP Host overridden to v.qq.com, got %v", xhttpOpts.Host)
 	}
-	if xhttpOpts.DownloadSettings.Detour != "new-detour" {
-		t.Errorf("expected Detour overridden to 'new-detour', got '%s'", xhttpOpts.DownloadSettings.Detour)
+	if xhttpOpts.DownloadSettings.Detour.Tag != "new-detour" {
+		t.Errorf("expected Detour overridden to 'new-detour', got '%s'", xhttpOpts.DownloadSettings.Detour.Tag)
 	}
 }
 

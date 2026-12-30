@@ -4,7 +4,10 @@ title: WireGuard
 
 <Callout type="info" title="sing-box 1.15.0 中的更改">
 
+- ➕ [peers.tag](#peerstag)
+- [peers.allowed_ips](#peersallowed_ips)
 - ➕ [on_demand](#on_demand)
+- ➕ [标签选项](#tag-options)
 
 </Callout>
 
@@ -32,11 +35,12 @@ title: WireGuard
   "listen_port": 10000,
   "peers": [
     {
+      "tag": "office",
       "address": "127.0.0.1",
       "port": 10001,
       "public_key": "",
       "pre_shared_key": "",
-      "allowed_ips": [],
+      "allowed_ips": ["10.20.0.0/16", "fd20::/48"],
       "persistent_keepalive_interval": 0,
       "reserved": [0, 0, 0]
     }
@@ -54,7 +58,7 @@ title: WireGuard
 
 <Callout type="info">
 
-当内容只有一项时，可以忽略 JSON 数组 [] 标签
+当内容只有一项时，可以忽略 JSON 数组 [] 标签。
 
 </Callout>
 
@@ -62,13 +66,13 @@ title: WireGuard
 
 #### system
 
-使用系统设备。
+使用系统接口。
 
 需要特权且不能与已有系统接口冲突。
 
 #### name
 
-为系统接口自定义设备名称。
+系统接口的自定义接口名称。
 
 #### gso
 
@@ -98,7 +102,7 @@ WireGuard MTU。
 
 **必填**
 
-WireGuard 需要 base64 编码的公钥和私钥。可以使用 wg(8) 工具生成：
+WireGuard 需要 base64 编码的公钥和私钥。这些可以使用 wg(8) 实用程序生成：
 
 ```shell
 wg genkey
@@ -112,6 +116,23 @@ echo "private key" | wg pubkey
 **必填**
 
 WireGuard 对等方的列表。
+
+#### peers.tag
+
+同一端点内唯一的对等方标签。可以和 `allowed_ips` 一起设置。
+例如，下面的路由规则会指定 `wg-ep` 的 `office` 对等方。
+
+```json
+{
+  "domain_suffix": ["corp.example"],
+  "action": "route",
+  "outbound": { "tag": "wg-ep", "peer": "office" }
+}
+```
+
+指定对等方后，若目标 IP 按最长前缀匹配属于该对等方，连接使用端点的主网络栈。
+否则，连接仍经指定的对等方发出，使用按需创建的独立出站网络栈。
+未连接的 UDP 套接字会按每个数据包的目标地址选择路径。
 
 #### peers.address
 
@@ -133,9 +154,11 @@ WireGuard 对等方的列表。
 
 #### peers.allowed_ips
 
-**必填**
+本分支继续支持此字段，不会发出弃用警告。该字段指定对等方在主路由表中负责的 IP 前缀。
 
-对等方的允许 IP 地址。
+- 所有对等方都省略此字段时，第一个对等方自动获得 `0.0.0.0/0` 和 `::/0`。
+- 只要有一个对等方配置了此字段，就只使用显式配置的前缀。此时省略该字段的对等方必须设置 `tag`，只能按标签选择。
+- 要省略此字段，请直接删除它。`[]` 和 `null` 均无效。
 
 #### peers.persistent_keepalive_interval
 
@@ -145,11 +168,11 @@ WireGuard 对等方的列表。
 
 #### peers.reserved
 
-对等方的保留字段字节。
+WireGuard 保留字段字节。
 
 #### workers
 
-WireGuard 工作协程数。
+WireGuard worker 数量。
 
 默认使用 CPU 数量。
 
@@ -176,3 +199,21 @@ WireGuard 工作协程数。
 ### 拨号字段
 
 参阅 [拨号字段](/configuration/shared/dial/)。
+
+### 标签选项 [#tag-options]
+
+<Callout type="info" title="自 sing-box 1.15.0 起" />
+
+参阅 [标签选项](/configuration/shared/tag-options/) 了解用法。
+
+```json
+{
+  "peer": ""
+}
+```
+
+#### peer
+
+要使用的对等方的标签。
+
+省略 `peer` 时按目标地址在主路由表中选路，参阅 [peers.allowed_ips](#peersallowed_ips)。
